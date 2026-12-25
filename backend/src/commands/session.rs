@@ -165,3 +165,26 @@ pub async fn audit_list(
 ) -> Result<Value, String> {
     run_session_cmd(app, runtime, "audit_list", json!({ "limit": limit.unwrap_or(30) })).await
 }
+
+#[tauri::command]
+pub async fn updater_check(
+    app: AppHandle,
+    runtime: State<'_, ModelRuntimeState>,
+    manifest_url: Option<String>,
+) -> Result<Value, String> {
+    run_session_cmd(
+        app,
+        runtime,
+        "updater_check",
+        json!({ "manifest_url": manifest_url }),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn updater_history(
+    app: AppHandle,
+    runtime: State<'_, ModelRuntimeState>,
+) -> Result<Value, String> {
+    run_session_cmd(app, runtime, "updater_history", json!({})).await
+}

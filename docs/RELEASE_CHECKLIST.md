@@ -1,4 +1,4 @@
-# TAEL AI v5.1.0 (`TAEL AI Stable`) — Release & Soak-Test Checklist
+# TAEL v6.0.0 — Release & Soak-Test Checklist
 
 **Target Baseline:** Windows 11, Intel Core i5, 8 GB RAM, CPU-only  
 

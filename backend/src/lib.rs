@@ -61,6 +61,8 @@ pub fn run() {
             commands::session::settings_reset,
             commands::session::data_wipe_all,
             commands::session::audit_list,
+            commands::session::updater_check,
+            commands::session::updater_history,
         ])
         .on_window_event(|window, event| {
             if matches!(event, WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed) {

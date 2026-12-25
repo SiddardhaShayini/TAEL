@@ -26,6 +26,7 @@ import type {
   ModelHealth,
   ThemeMode,
   UiDensity,
+  UpdateCheckResult,
   ViewTab,
 } from "@/types/tael";
 
@@ -92,6 +93,8 @@ export function SettingsView({
   const [section, setSection] = useState<SettingsSectionId>("general");
   const [diagStatus, setDiagStatus] = useState<string | null>(null);
   const [checksumStatus, setChecksumStatus] = useState<string | null>(null);
+  const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
 
   const windowCfg = (tomlConfig?.window as Record<string, unknown> | undefined) ?? {};
   const appCfg = (tomlConfig?.app as Record<string, unknown> | undefined) ?? {};
@@ -712,6 +715,49 @@ export function SettingsView({
                   <span className="text-muted-foreground">License</span>
                   <span className="font-medium">Apache License 2.0 (see docs/LICENSE_AUDIT.md)</span>
                 </div>
+              </div>
+
+              <div className="space-y-2 rounded-md border border-border p-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="font-medium">Software Updates</p>
+                    <p className="text-muted-foreground">
+                      Checks signed release manifest when Offline-Only Mode is disabled.
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={checkingUpdate}
+                    onClick={() => {
+                      setCheckingUpdate(true);
+                      void taelIpc
+                        .checkForUpdates()
+                        .then(setUpdateResult)
+                        .catch((err) =>
+                          setUpdateResult({
+                            status: "error",
+                            current_version: String(appCfg.version ?? "6.0.0"),
+                            update_available: false,
+                            message: String(err),
+                          })
+                        )
+                        .finally(() => setCheckingUpdate(false));
+                    }}
+                  >
+                    {checkingUpdate ? "Checking..." : "Check for Updates"}
+                  </Button>
+                </div>
+                {updateResult && (
+                  <div className="space-y-1 rounded border border-border bg-secondary/20 p-2.5 text-[11px]">
+                    <p className="font-medium">{updateResult.message}</p>
+                    {updateResult.manifest?.release_notes && (
+                      <p className="whitespace-pre-wrap text-muted-foreground">
+                        {updateResult.manifest.release_notes}
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
 
               {tomlConfig && (

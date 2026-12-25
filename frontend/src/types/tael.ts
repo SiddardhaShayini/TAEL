@@ -135,6 +135,23 @@ export interface ModelInspectResult {
   compatibility?: ModelCompatibility;
 }
 
+export interface UpdateManifest {
+  version: string;
+  build: string;
+  release_notes: string;
+  download_url: string;
+  sha256: string;
+  published_at?: string;
+}
+
+export interface UpdateCheckResult {
+  status: "offline_blocked" | "unconfigured" | "up_to_date" | "update_available" | "error";
+  current_version: string;
+  update_available: boolean;
+  message: string;
+  manifest?: UpdateManifest;
+}
+
 export interface ModelHealth {
   loaded: boolean;
   generating: boolean;

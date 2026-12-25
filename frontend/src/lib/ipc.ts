@@ -15,6 +15,7 @@ import type {
   ModelStatistics,
   PromptDraft,
   RagHit,
+  UpdateCheckResult,
 } from "@/types/tael";
 
 export function isTauriRuntime(): boolean {
@@ -273,6 +274,12 @@ export const taelIpc = {
       expectedSha256: expectedSha256 ?? null,
     });
     return res.verification;
+  },
+  checkForUpdates: async (manifestUrl?: string): Promise<UpdateCheckResult> => {
+    const res = await safeInvoke<{ result: UpdateCheckResult }>("updater_check", {
+      manifestUrl: manifestUrl ?? null,
+    });
+    return res.result;
   },
 
   // Event Listeners
