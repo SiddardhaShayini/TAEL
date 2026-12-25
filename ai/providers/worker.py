@@ -29,8 +29,42 @@ from ai.security import PermissionDeniedError, PermissionGate, UnsafePathError, 
 from config import load_config
 from config.config_loader import DATA_ROOT, PROJECT_ROOT
 from database import DatabaseManager
+from tael_core.configuration import ConfigError, reset_user_overrides, set_config_key
 
 _EMIT_LOCK = threading.Lock()
+
+
+_TOML_BOOL_KEYS = {
+    "ai.adaptive_enabled": "adaptive_parameters.enabled",
+    "ai.prompt_enhancement_enabled": "prompt_enhancement.enabled",
+    "app.offline_only": "app.offline_only",
+    "window.start_maximized": "window.start_maximized",
+}
+_TOML_INT_KEYS = {
+    "model.max_tokens": "model.max_tokens",
+    "model.context_length": "model.context_length",
+    "model.threads": "model.threads",
+}
+_TOML_FLOAT_KEYS = {
+    "model.temperature": "model.temperature",
+    "model.top_p": "model.top_p",
+}
+_TOML_STR_KEYS = {
+    "app.language": "app.language",
+}
+
+
+def _sync_setting_to_toml(key: str, raw_val: str) -> Dict[str, Any] | None:
+    """Persist mapped UI setting keys atomically into config/user.toml."""
+    if key in _TOML_BOOL_KEYS:
+        return set_config_key(_TOML_BOOL_KEYS[key], raw_val.strip().lower() == "true")
+    if key in _TOML_INT_KEYS:
+        return set_config_key(_TOML_INT_KEYS[key], int(raw_val))
+    if key in _TOML_FLOAT_KEYS:
+        return set_config_key(_TOML_FLOAT_KEYS[key], float(raw_val))
+    if key in _TOML_STR_KEYS:
+        return set_config_key(_TOML_STR_KEYS[key], raw_val)
+    return None
 
 
 def _emit(payload: Dict[str, Any]) -> None:
@@ -292,10 +326,18 @@ def main() -> int:
                 elif cmd == "settings_set":
                     key = str(req.get("key", ""))
                     val = str(req.get("value", ""))
+                    try:
+                        updated_cfg = _sync_setting_to_toml(key, val)
+                    except (ConfigError, ValueError) as cfg_exc:
+                        _emit_error(req_id, "TAEL_ERR_INVALID_INPUT", str(cfg_exc))
+                        continue
+                    if updated_cfg is not None:
+                        cfg = updated_cfg
                     row = db.settings.set(key, val)
-                    _emit({"type": "ok", "id": req_id, "setting": row})
+                    _emit({"type": "ok", "id": req_id, "setting": row, "config": cfg})
                 elif cmd == "settings_reset":
-                    defaults_cfg = load_config(user_path=None)
+                    defaults_cfg = reset_user_overrides()
+                    cfg = defaults_cfg
                     db.settings.set("ai.adaptive_enabled", str(bool(defaults_cfg["adaptive_parameters"].get("enabled", True))).lower())
                     db.settings.set("ai.prompt_enhancement_enabled", str(bool(defaults_cfg["prompt_enhancement"].get("enabled", True))).lower())
                     mem_defaults = defaults_cfg["memory"]
@@ -304,7 +346,7 @@ def main() -> int:
                         remember_personal_info=bool(mem_defaults.get("remember_personal_info", False)),
                         remember_long_term=bool(mem_defaults.get("remember_long_term", False)),
                     )
-                    _emit({"type": "ok", "id": req_id, "settings": db.settings.list_all(), "memory_settings": updated_mem.to_dict()})
+                    _emit({"type": "ok", "id": req_id, "settings": db.settings.list_all(), "memory_settings": updated_mem.to_dict(), "config": cfg})
                 elif cmd == "rag_ingest":
                     try:
                         ingest_path = validate_safe_local_path(str(req.get("file_path", "")))
