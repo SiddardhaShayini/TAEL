@@ -635,6 +635,7 @@ export default function App() {
             <ModelsView
               models={models}
               modelHealth={modelHealth}
+              hardware={hardware}
               busy={modelBusy}
               onRefreshModels={() => void taelIpc.listModels().then(setModels)}
               onLoadModel={(path) => void handleLoadModel(path)}

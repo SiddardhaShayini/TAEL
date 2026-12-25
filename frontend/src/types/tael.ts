@@ -122,6 +122,19 @@ export interface GgufMetadata {
   estimated_ram_mb: number;
 }
 
+export interface ModelCompatibility {
+  status: "fits" | "tight" | "exceeds";
+  recommended_ctx: number;
+  available_ram_mb: number;
+  estimated_ram_mb: number;
+  reason: string;
+}
+
+export interface ModelInspectResult {
+  metadata: GgufMetadata;
+  compatibility?: ModelCompatibility;
+}
+
 export interface ModelHealth {
   loaded: boolean;
   generating: boolean;
