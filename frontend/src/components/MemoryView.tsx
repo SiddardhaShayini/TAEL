@@ -1,5 +1,5 @@
-import React, { useState } from "react";
-import { Pencil, Plus, Trash2 } from "lucide-react";
+import React, { useMemo, useState } from "react";
+import { Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { MemoryItem, MemorySettings } from "@/types/tael";
 
@@ -22,9 +22,21 @@ export function MemoryView({
 }: MemoryViewProps) {
   const [newContent, setNewContent] = useState("");
   const [newCategory, setNewCategory] = useState<MemoryItem["category"]>("long_term");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState<"all" | MemoryItem["category"]>("all");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
+  const [clearing, setClearing] = useState(false);
+
+  const filteredMemories = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return memories.filter((m) => {
+      if (categoryFilter !== "all" && m.category !== categoryFilter) return false;
+      if (q && !m.content.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [memories, searchQuery, categoryFilter]);
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -36,6 +48,27 @@ export function MemoryView({
       return;
     }
     setNewContent("");
+  };
+
+  const handleClearFiltered = async () => {
+    if (filteredMemories.length === 0 || clearing) return;
+    if (
+      !window.confirm(
+        `Delete ${filteredMemories.length} ${categoryFilter === "all" ? "" : `${categoryFilter} `}memor${
+          filteredMemories.length === 1 ? "y" : "ies"
+        }?`
+      )
+    ) {
+      return;
+    }
+    setClearing(true);
+    try {
+      for (const mem of filteredMemories) {
+        await onDeleteMemory(mem.id);
+      }
+    } finally {
+      setClearing(false);
+    }
   };
 
   return (
@@ -118,18 +151,61 @@ export function MemoryView({
 
         {notice && <p className="text-xs text-muted-foreground">{notice}</p>}
 
-        <div className="space-y-2">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-            Stored Memories ({memories.length})
-          </h3>
-          {memories.length === 0 ? (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              Stored Memories ({filteredMemories.length}
+              {filteredMemories.length !== memories.length ? ` of ${memories.length}` : ""})
+            </h3>
+            <div className="flex items-center gap-2">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-muted-foreground" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search memories..."
+                  className="rounded-md border border-border bg-background py-1.5 pl-8 pr-2.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary"
+                />
+              </div>
+              <select
+                value={categoryFilter}
+                onChange={(e) =>
+                  setCategoryFilter(e.target.value as "all" | MemoryItem["category"])
+                }
+                className="rounded-md border border-border bg-background px-2 py-1.5 text-xs"
+              >
+                <option value="all">All tiers</option>
+                <option value="long_term">long_term</option>
+                <option value="preference">preference</option>
+                <option value="personal">personal</option>
+              </select>
+              {filteredMemories.length > 0 && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={clearing}
+                  onClick={() => void handleClearFiltered()}
+                  className="text-red-600 hover:bg-red-500/10"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  {clearing ? "Clearing..." : "Clear"}
+                </Button>
+              )}
+            </div>
+          </div>
+
+          {filteredMemories.length === 0 ? (
             <p className="rounded-md border border-border p-4 text-xs text-muted-foreground">
-              No stored memories.
+              {memories.length === 0 ? "No stored memories." : "No memories match your filter."}
             </p>
           ) : (
             <div className="divide-y divide-border rounded-md border border-border">
-              {memories.map((mem) => (
-                <div key={mem.id} className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs">
+              {filteredMemories.map((mem) => (
+                <div
+                  key={mem.id}
+                  className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs"
+                >
                   {editingId === mem.id ? (
                     <div className="flex flex-1 gap-2">
                       <input

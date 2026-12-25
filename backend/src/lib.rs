@@ -63,7 +63,7 @@ pub fn run() {
             commands::session::audit_list,
         ])
         .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { .. } = event {
+            if matches!(event, WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed) {
                 if let (Some(db_state), Some(model_state)) = (
                     window.try_state::<DatabaseState>(),
                     window.try_state::<ModelRuntimeState>(),

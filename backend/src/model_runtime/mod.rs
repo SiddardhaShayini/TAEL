@@ -32,6 +32,13 @@ struct WorkerHandle {
     pending: PendingMap,
 }
 
+impl Drop for WorkerHandle {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
 pub struct ModelRuntimeInner {
     worker: Mutex<Option<WorkerHandle>>,
     next_id: AtomicU64,

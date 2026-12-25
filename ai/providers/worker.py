@@ -36,6 +36,7 @@ if _TAEL_CORE_DIR.is_dir() and str(_TAEL_CORE_DIR) not in sys.path:
     sys.path.insert(0, str(_TAEL_CORE_DIR))
 
 from tael_core.configuration import ConfigError, reset_user_overrides, set_config_key
+from tael_core.database import checkpoint_wal
 from tael_core.models import evaluate_model_compatibility, infer_quantization
 
 _EMIT_LOCK = threading.Lock()
@@ -536,6 +537,7 @@ def main() -> int:
         rag_pipeline.unload_embedder()
         provider.unload()
         db.close()
+        checkpoint_wal(db_path)
 
     return 0
 
