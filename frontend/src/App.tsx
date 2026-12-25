@@ -6,7 +6,8 @@ import { DocumentsView } from "@/components/DocumentsView";
 import { FirstRunWizard } from "@/components/FirstRunWizard";
 import { GlobalSearchModal } from "@/components/GlobalSearchModal";
 import { MemoryView } from "@/components/MemoryView";
-import { ModelsView, SettingsView } from "@/components/ModelsSettingsView";
+import { ModelsView } from "@/components/ModelsSettingsView";
+import { SettingsView } from "@/components/SettingsView";
 import { Sidebar } from "@/components/Sidebar";
 import {
   applyAppearanceToDocument,
@@ -649,7 +650,24 @@ export default function App() {
               onChange={handleUpdateAdaptive}
               appearance={appearance}
               onChangeAppearance={handleUpdateAppearance}
+              memorySettings={memorySettings}
+              onUpdateMemorySettings={async (patch) => {
+                const updated = await taelIpc.setMemorySettings(patch);
+                setMemorySettings(updated);
+                setMemories(await taelIpc.listMemories());
+                setSessions(await taelIpc.listSessions());
+              }}
+              models={models}
+              modelHealth={modelHealth}
+              hardware={hardware}
               tomlConfig={tomlConfig}
+              onPersistSetting={async (key, value) => {
+                if (!isTauriRuntime()) return;
+                await taelIpc.setSetting(key, value);
+                const allCfg = await taelIpc.getAllSettings();
+                setTomlConfig(allCfg.config);
+              }}
+              onNavigateTab={setActiveTab}
               onResetDefaults={handleResetDefaults}
               onWipeAllData={handleWipeAllData}
               onOpenWizard={() => setWizardOpen(true)}
