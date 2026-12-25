@@ -22,7 +22,7 @@ export async function ensureShikiHighlighter(): Promise<Highlighter> {
   }
   if (!highlighterPromise) {
     highlighterPromise = createHighlighter({
-      themes: ["github-dark"],
+      themes: ["github-dark", "github-light"],
       langs: SUPPORTED_LANGS,
     }).then((hl) => {
       cachedHighlighter = hl;
@@ -47,14 +47,16 @@ const md = new MarkdownIt({
   highlight: (code: string, lang: string): string => {
     const normalized = (lang || "text").toLowerCase().trim();
     const encoded = encodeURIComponent(code);
-    let bodyHtml = `<pre class="overflow-x-auto rounded-b-md bg-slate-950 p-3 text-xs text-slate-100"><code>${escapeHtml(
-      code
-    )}</code></pre>`;
+    const isDark =
+      typeof document !== "undefined" && document.documentElement.classList.contains("dark");
+    let bodyHtml = `<pre class="overflow-x-auto rounded-b-md ${
+      isDark ? "bg-slate-950 text-slate-100" : "bg-slate-100 text-slate-900"
+    } p-3 text-xs"><code>${escapeHtml(code)}</code></pre>`;
 
     if (cachedHighlighter && SUPPORTED_LANGS.includes(normalized)) {
       bodyHtml = cachedHighlighter.codeToHtml(code, {
         lang: normalized,
-        theme: "github-dark",
+        theme: isDark ? "github-dark" : "github-light",
       });
     }
 

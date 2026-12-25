@@ -1,4 +1,17 @@
-export type ViewTab = "chat" | "documents" | "memory" | "models" | "settings";
+export type ViewTab = "chat" | "documents" | "memory" | "models" | "agent" | "settings";
+
+export type ThemeMode = "system" | "dark" | "light";
+export type FontSizePreset = "sm" | "md" | "lg";
+export type FontFamilyPreset = "system" | "sans" | "mono";
+export type UiDensity = "comfortable" | "compact";
+
+export interface AppearanceSettings {
+  theme: ThemeMode;
+  fontSize: FontSizePreset;
+  fontFamily: FontFamilyPreset;
+  density: UiDensity;
+  sidebarCollapsed: boolean;
+}
 
 export interface ChatSession {
   id: string;
