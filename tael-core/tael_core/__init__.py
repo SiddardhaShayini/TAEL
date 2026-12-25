@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 import sys
 
-CORE_API_VERSION = "1.1.0"
+CORE_API_VERSION = "1.0.0"
 
 # Ensure repository root is importable when tael-core is imported directly from source.
 _REPO_ROOT = Path(__file__).resolve().parents[2]

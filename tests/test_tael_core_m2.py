@@ -3,7 +3,14 @@
 from __future__ import annotations
 
 from pathlib import Path
-import pytest
+import sys
+import tempfile
+import unittest
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+TAEL_CORE_DIR = REPO_ROOT / "tael-core"
+if str(TAEL_CORE_DIR) not in sys.path:
+    sys.path.insert(0, str(TAEL_CORE_DIR))
 
 from tael_core.configuration import (
     ConfigError,
@@ -16,41 +23,45 @@ from tael_core.configuration import (
 from tael_core.permissions import PermissionPolicyStore
 
 
-def test_user_toml_layered_override_and_reset(tmp_path: Path) -> None:
-    user_toml = tmp_path / "user.toml"
-    merged = set_config_key("model.temperature", 0.35, user_path=user_toml)
-    assert merged["model"]["temperature"] == 0.35
-    assert user_toml.exists()
+class TestTaelCoreMilestone2(unittest.TestCase):
+    def test_user_toml_layered_override_and_reset(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            user_toml = Path(tmp) / "user.toml"
+            merged = set_config_key("model.temperature", 0.35, user_path=user_toml)
+            self.assertEqual(merged["model"]["temperature"], 0.35)
+            self.assertTrue(user_toml.exists())
 
-    overrides = load_user_overrides(user_toml)
-    assert overrides["model"]["temperature"] == 0.35
+            overrides = load_user_overrides(user_toml)
+            self.assertEqual(overrides["model"]["temperature"], 0.35)
 
-    reloaded = load_config(user_path=user_toml)
-    assert reloaded["model"]["temperature"] == 0.35
+            reloaded = load_config(user_path=user_toml)
+            self.assertEqual(reloaded["model"]["temperature"], 0.35)
 
-    reset = reset_user_overrides(user_path=user_toml)
-    assert not user_toml.exists()
-    assert reset["model"]["temperature"] == 0.7
+            reset = reset_user_overrides(user_path=user_toml)
+            self.assertFalse(user_toml.exists())
+            self.assertEqual(reset["model"]["temperature"], 0.7)
+
+    def test_invalid_config_override_rejected_atomically(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            user_toml = Path(tmp) / "user.toml"
+            write_user_overrides({"model": {"threads": 2}}, user_path=user_toml)
+
+            with self.assertRaises(ConfigError):
+                set_config_key("model.temperature", 5.0, user_path=user_toml)
+
+            overrides = load_user_overrides(user_toml)
+            self.assertEqual(overrides["model"]["threads"], 2)
+            self.assertNotIn("temperature", overrides["model"])
+
+    def test_permission_policy_store_offline_lock(self) -> None:
+        store = PermissionPolicyStore(offline_only=True)
+        self.assertEqual(store.get_mode("internet"), "deny")
+        self.assertEqual(store.set_mode("internet", "allow"), "deny")
+        self.assertEqual(store.set_mode("file_read", "allow"), "allow")
+
+        online_store = PermissionPolicyStore(offline_only=False)
+        self.assertEqual(online_store.set_mode("internet", "ask"), "ask")
 
 
-def test_invalid_config_override_rejected_atomically(tmp_path: Path) -> None:
-    user_toml = tmp_path / "user.toml"
-    write_user_overrides({"model": {"threads": 2}}, user_path=user_toml)
-
-    with pytest.raises(ConfigError):
-        set_config_key("model.temperature", 5.0, user_path=user_toml)
-
-    # Prior valid override must remain intact after failed write.
-    overrides = load_user_overrides(user_toml)
-    assert overrides["model"]["threads"] == 2
-    assert "temperature" not in overrides["model"]
-
-
-def test_permission_policy_store_offline_lock() -> None:
-    store = PermissionPolicyStore(offline_only=True)
-    assert store.get_mode("internet") == "deny"
-    assert store.set_mode("internet", "allow") == "deny"
-    assert store.set_mode("file_read", "allow") == "allow"
-
-    online_store = PermissionPolicyStore(offline_only=False)
-    assert online_store.set_mode("internet", "ask") == "ask"
+if __name__ == "__main__":
+    unittest.main()

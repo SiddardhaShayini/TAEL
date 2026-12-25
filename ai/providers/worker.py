@@ -29,6 +29,11 @@ from ai.security import PermissionDeniedError, PermissionGate, UnsafePathError, 
 from config import load_config
 from config.config_loader import DATA_ROOT, PROJECT_ROOT
 from database import DatabaseManager
+
+_TAEL_CORE_DIR = PROJECT_ROOT / "tael-core"
+if _TAEL_CORE_DIR.is_dir() and str(_TAEL_CORE_DIR) not in sys.path:
+    sys.path.insert(0, str(_TAEL_CORE_DIR))
+
 from tael_core.configuration import ConfigError, reset_user_overrides, set_config_key
 
 _EMIT_LOCK = threading.Lock()
