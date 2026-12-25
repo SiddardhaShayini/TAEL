@@ -38,6 +38,8 @@ if _TAEL_CORE_DIR.is_dir() and str(_TAEL_CORE_DIR) not in sys.path:
 from tael_core.configuration import ConfigError, reset_user_overrides, set_config_key
 from tael_core.database import checkpoint_wal
 from tael_core.models import evaluate_model_compatibility, infer_quantization
+from tael_core.plugins import discover_plugins
+from tael_core.updater import check_for_updates
 
 _EMIT_LOCK = threading.Lock()
 
@@ -520,6 +522,26 @@ def main() -> int:
                     _emit({"type": "ok", "id": req_id, "health": provider.health()})
                 elif cmd == "statistics":
                     _emit({"type": "ok", "id": req_id, "statistics": provider.statistics()})
+                elif cmd == "updater_check":
+                    current_ver = str(cfg.get("app", {}).get("version", "6.0.0"))
+                    offline_only = bool(cfg.get("app", {}).get("offline_only", True))
+                    manifest_url = req.get("manifest_url") or cfg.get("app", {}).get("update_manifest_url")
+                    result = check_for_updates(
+                        current_ver,
+                        offline_only=offline_only,
+                        manifest_url=str(manifest_url) if manifest_url else None,
+                    )
+                    _emit({"type": "ok", "id": req_id, "result": result})
+                elif cmd == "updater_history":
+                    rows = [
+                        dict(r)
+                        for r in db.conn.execute(
+                            "SELECT id, version, build_number, status, release_notes, created_at "
+                            "FROM update_history ORDER BY created_at DESC LIMIT 20"
+                        ).fetchall()
+                    ]
+                    plugins = [p.to_dict() for p in discover_plugins(DATA_ROOT / "plugins")]
+                    _emit({"type": "ok", "id": req_id, "history": rows, "plugins": plugins})
                 elif cmd == "shutdown":
                     hw_monitor.stop()
                     memory_mgr.close_session_cleanup()
