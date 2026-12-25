@@ -11,6 +11,7 @@ import type {
   MemoryItem,
   MemorySettings,
   ModelHealth,
+  ModelInspectResult,
   ModelStatistics,
   PromptDraft,
   RagHit,
@@ -142,6 +143,11 @@ export const taelIpc = {
       modelPath: modelPath ?? null,
     });
     return res.metadata;
+  },
+  inspectModelWithCompatibility: async (modelPath?: string): Promise<ModelInspectResult> => {
+    return safeInvoke<ModelInspectResult>("model_inspect", {
+      modelPath: modelPath ?? null,
+    });
   },
   loadModel: async (modelPath?: string): Promise<ModelHealth> => {
     const res = await safeInvoke<{ health: ModelHealth }>("model_load", {

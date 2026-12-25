@@ -7,6 +7,7 @@ immediately on `shutdown` or EOF so zero residual processes remain.
 from __future__ import annotations
 
 from dataclasses import asdict
+import gc
 import json
 from pathlib import Path
 import sys
@@ -35,6 +36,7 @@ if _TAEL_CORE_DIR.is_dir() and str(_TAEL_CORE_DIR) not in sys.path:
     sys.path.insert(0, str(_TAEL_CORE_DIR))
 
 from tael_core.configuration import ConfigError, reset_user_overrides, set_config_key
+from tael_core.models import evaluate_model_compatibility, infer_quantization
 
 _EMIT_LOCK = threading.Lock()
 
@@ -182,11 +184,25 @@ def main() -> int:
                             candidate = DATA_ROOT / candidate
                         elif (PROJECT_ROOT / candidate).is_file():
                             candidate = PROJECT_ROOT / candidate
+                    if provider.health().get("loaded"):
+                        provider.unload()
+                        gc.collect()
                     budget = budgeter.check_model_load(candidate)
                     if not budget.allowed:
                         _emit_error(req_id, budget.error_code or "TAEL_ERR_RAM_PRESSURE", budget.message)
                         continue
                     provider.load(str(candidate), cfg)
+                    try:
+                        db.models.register(
+                            model_id=candidate.stem.lower().replace(" ", "-"),
+                            name=candidate.stem,
+                            file_path=str(candidate),
+                            quantization=infer_quantization(candidate.name),
+                            context_length=int(cfg["model"].get("context_length", 4096)),
+                            is_default=False,
+                        )
+                    except Exception:
+                        pass
                     _emit({"type": "ok", "id": req_id, "health": provider.health(), "statistics": provider.statistics()})
                 elif cmd == "model_inspect":
                     raw_path = str(req.get("model_path") or cfg["model"]["default_file"])
@@ -197,7 +213,18 @@ def main() -> int:
                         elif (PROJECT_ROOT / candidate).is_file():
                             candidate = PROJECT_ROOT / candidate
                     meta = inspect_gguf(candidate, default_ctx=int(cfg["model"].get("context_length", 4096)))
-                    _emit({"type": "ok", "id": req_id, "metadata": meta.to_dict()})
+                    snapshot, _policy = hw_monitor.sample_once()
+                    compat = evaluate_model_compatibility(
+                        meta, available_ram_mb=snapshot.available_ram_mb
+                    )
+                    _emit(
+                        {
+                            "type": "ok",
+                            "id": req_id,
+                            "metadata": meta.to_dict(),
+                            "compatibility": compat.to_dict(),
+                        }
+                    )
                 elif cmd == "enhance_prompt":
                     raw_prompt = str(req.get("prompt", ""))
                     use_model = bool(req.get("use_model", False))
