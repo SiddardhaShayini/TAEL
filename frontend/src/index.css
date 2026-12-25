@@ -34,6 +34,8 @@
 
   body {
     @apply bg-background text-foreground;
+    font-family: var(--tael-font-family, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
+    font-size: var(--tael-font-size, 14px);
     font-feature-settings: "rlig" 1, "calt" 1;
   }
 }

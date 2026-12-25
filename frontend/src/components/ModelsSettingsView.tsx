@@ -2,7 +2,17 @@ import { useState } from "react";
 import { Cpu, Download, FolderOpen, Info, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { taelIpc } from "@/lib/ipc";
-import type { AdaptiveSettings, GgufMetadata, LocalModelInfo, ModelHealth } from "@/types/tael";
+import type {
+  AdaptiveSettings,
+  AppearanceSettings,
+  FontFamilyPreset,
+  FontSizePreset,
+  GgufMetadata,
+  LocalModelInfo,
+  ModelHealth,
+  ThemeMode,
+  UiDensity,
+} from "@/types/tael";
 
 interface ModelsViewProps {
   models: LocalModelInfo[];
@@ -142,6 +152,8 @@ export function ModelsView({
 interface SettingsViewProps {
   settings: AdaptiveSettings;
   onChange: (next: AdaptiveSettings) => void;
+  appearance: AppearanceSettings;
+  onChangeAppearance: (next: AppearanceSettings) => void;
   tomlConfig: Record<string, unknown> | null;
   onResetDefaults?: () => Promise<void>;
   onWipeAllData?: () => Promise<void>;
@@ -151,6 +163,8 @@ interface SettingsViewProps {
 export function SettingsView({
   settings,
   onChange,
+  appearance,
+  onChangeAppearance,
   tomlConfig,
   onResetDefaults,
   onWipeAllData,
@@ -164,8 +178,97 @@ export function SettingsView({
         <div>
           <h2 className="text-lg font-semibold">Settings</h2>
           <p className="text-xs text-muted-foreground">
-            Configure Prompt Enhancement, Adaptive Parameters, and view TOML/SQLite configuration.
+            Configure Appearance, Prompt Enhancement, Adaptive Parameters, and view TOML/SQLite configuration.
           </p>
+        </div>
+
+        <div className="space-y-4 rounded-md border border-border p-4 text-xs">
+          <div>
+            <p className="font-medium">Appearance &amp; Desktop Preferences</p>
+            <p className="text-muted-foreground">
+              Customize theme, typography, density, and sidebar layout.
+            </p>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block space-y-1">
+              <span className="text-muted-foreground">Theme</span>
+              <select
+                value={appearance.theme}
+                onChange={(e) =>
+                  onChangeAppearance({ ...appearance, theme: e.target.value as ThemeMode })
+                }
+                className="w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-xs"
+              >
+                <option value="system">System (Follow Windows)</option>
+                <option value="light">Light</option>
+                <option value="dark">Dark</option>
+              </select>
+            </label>
+
+            <label className="block space-y-1">
+              <span className="text-muted-foreground">Font Size</span>
+              <select
+                value={appearance.fontSize}
+                onChange={(e) =>
+                  onChangeAppearance({ ...appearance, fontSize: e.target.value as FontSizePreset })
+                }
+                className="w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-xs"
+              >
+                <option value="sm">Small (13px)</option>
+                <option value="md">Medium (14px)</option>
+                <option value="lg">Large (16px)</option>
+              </select>
+            </label>
+
+            <label className="block space-y-1">
+              <span className="text-muted-foreground">Font Family</span>
+              <select
+                value={appearance.fontFamily}
+                onChange={(e) =>
+                  onChangeAppearance({
+                    ...appearance,
+                    fontFamily: e.target.value as FontFamilyPreset,
+                  })
+                }
+                className="w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-xs"
+              >
+                <option value="system">System Default</option>
+                <option value="sans">Sans-Serif</option>
+                <option value="mono">Monospace</option>
+              </select>
+            </label>
+
+            <label className="block space-y-1">
+              <span className="text-muted-foreground">UI Density</span>
+              <select
+                value={appearance.density}
+                onChange={(e) =>
+                  onChangeAppearance({ ...appearance, density: e.target.value as UiDensity })
+                }
+                className="w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-xs"
+              >
+                <option value="comfortable">Comfortable</option>
+                <option value="compact">Compact</option>
+              </select>
+            </label>
+          </div>
+
+          <label className="flex cursor-pointer items-center justify-between pt-1">
+            <div>
+              <p className="font-medium">Collapse Sidebar by Default</p>
+              <p className="text-muted-foreground">
+                Start with the compact icon navigation rail (toggle anytime with Ctrl+B).
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={appearance.sidebarCollapsed}
+              onChange={(e) =>
+                onChangeAppearance({ ...appearance, sidebarCollapsed: e.target.checked })
+              }
+            />
+          </label>
         </div>
 
         <div className="divide-y divide-border rounded-md border border-border">

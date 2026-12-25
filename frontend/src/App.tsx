@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Activity, AlertTriangle, X } from "lucide-react";
+import { AgentPreviewView } from "@/components/AgentPreviewView";
 import { ChatView } from "@/components/ChatView";
 import { DocumentsView } from "@/components/DocumentsView";
 import { FirstRunWizard } from "@/components/FirstRunWizard";
@@ -7,9 +8,15 @@ import { GlobalSearchModal } from "@/components/GlobalSearchModal";
 import { MemoryView } from "@/components/MemoryView";
 import { ModelsView, SettingsView } from "@/components/ModelsSettingsView";
 import { Sidebar } from "@/components/Sidebar";
+import {
+  applyAppearanceToDocument,
+  loadStoredAppearance,
+  saveStoredAppearance,
+} from "@/lib/appearance";
 import { isTauriRuntime, taelIpc } from "@/lib/ipc";
 import type {
   AdaptiveSettings,
+  AppearanceSettings,
   ChatMessage,
   ChatSession,
   DocumentItem,
@@ -56,6 +63,7 @@ export default function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [tomlConfig, setTomlConfig] = useState<Record<string, unknown> | null>(null);
+  const [appearance, setAppearance] = useState<AppearanceSettings>(() => loadStoredAppearance());
   const [adaptiveSettings, setAdaptiveSettings] = useState<AdaptiveSettings>({
     adaptiveEnabled: true,
     promptEnhancementEnabled: true,
@@ -70,11 +78,43 @@ export default function App() {
   const activeSessionRef = useRef<string | null>(null);
   activeSessionRef.current = activeSessionId;
 
+  const handleUpdateAppearance = useCallback((next: AppearanceSettings) => {
+    setAppearance(next);
+    saveStoredAppearance(next);
+    applyAppearanceToDocument(next);
+    if (isTauriRuntime()) {
+      void taelIpc.setSetting("ui.theme", next.theme);
+      void taelIpc.setSetting("ui.font_size", next.fontSize);
+      void taelIpc.setSetting("ui.font_family", next.fontFamily);
+      void taelIpc.setSetting("ui.density", next.density);
+      void taelIpc.setSetting("ui.sidebar_collapsed", String(next.sidebarCollapsed));
+    }
+  }, []);
+
+  useEffect(() => {
+    applyAppearanceToDocument(appearance);
+    if (appearance.theme !== "system" || !window.matchMedia) return;
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const onSystemThemeChange = () => applyAppearanceToDocument(appearance);
+    media.addEventListener("change", onSystemThemeChange);
+    return () => media.removeEventListener("change", onSystemThemeChange);
+  }, [appearance]);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setSearchOpen((prev) => !prev);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        setAppearance((prev) => {
+          const next = { ...prev, sidebarCollapsed: !prev.sidebarCollapsed };
+          saveStoredAppearance(next);
+          if (isTauriRuntime()) {
+            void taelIpc.setSetting("ui.sidebar_collapsed", String(next.sidebarCollapsed));
+          }
+          return next;
+        });
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") {
         e.preventDefault();
         handleNewChat();
@@ -114,6 +154,35 @@ export default function App() {
         adaptiveEnabled: map.get("ai.adaptive_enabled") !== "false",
         promptEnhancementEnabled: map.get("ai.prompt_enhancement_enabled") !== "false",
       }));
+      const uiTheme = map.get("ui.theme");
+      const uiFontSize = map.get("ui.font_size");
+      const uiFontFamily = map.get("ui.font_family");
+      const uiDensity = map.get("ui.density");
+      const uiSidebar = map.get("ui.sidebar_collapsed");
+      if (uiTheme || uiFontSize || uiFontFamily || uiDensity || uiSidebar) {
+        setAppearance((prev) => {
+          const merged: AppearanceSettings = {
+            theme:
+              uiTheme === "dark" || uiTheme === "light" || uiTheme === "system"
+                ? uiTheme
+                : prev.theme,
+            fontSize:
+              uiFontSize === "sm" || uiFontSize === "md" || uiFontSize === "lg"
+                ? uiFontSize
+                : prev.fontSize,
+            fontFamily:
+              uiFontFamily === "system" || uiFontFamily === "sans" || uiFontFamily === "mono"
+                ? uiFontFamily
+                : prev.fontFamily,
+            density:
+              uiDensity === "compact" || uiDensity === "comfortable" ? uiDensity : prev.density,
+            sidebarCollapsed: uiSidebar ? uiSidebar === "true" : prev.sidebarCollapsed,
+          };
+          saveStoredAppearance(merged);
+          applyAppearanceToDocument(merged);
+          return merged;
+        });
+      }
       const onboardingDone = map.get("app.onboarding_done") === "true";
       const noModels = modelList.status === "fulfilled" && modelList.value.length === 0;
       const notLoaded = mHealth.status === "fulfilled" && !mHealth.value.loaded;
@@ -419,6 +488,13 @@ export default function App() {
         onDeleteSession={(sid) => void handleDeleteSession(sid)}
         onRenameSession={(sid, title) => void handleRenameSession(sid, title)}
         onOpenSearch={() => setSearchOpen(true)}
+        collapsed={appearance.sidebarCollapsed}
+        onToggleCollapse={() =>
+          handleUpdateAppearance({
+            ...appearance,
+            sidebarCollapsed: !appearance.sidebarCollapsed,
+          })
+        }
       />
 
       <GlobalSearchModal
@@ -565,10 +641,14 @@ export default function App() {
             />
           )}
 
+          {activeTab === "agent" && <AgentPreviewView />}
+
           {activeTab === "settings" && (
             <SettingsView
               settings={adaptiveSettings}
               onChange={handleUpdateAdaptive}
+              appearance={appearance}
+              onChangeAppearance={handleUpdateAppearance}
               tomlConfig={tomlConfig}
               onResetDefaults={handleResetDefaults}
               onWipeAllData={handleWipeAllData}
