@@ -1,0 +1,470 @@
+"""JSON-lines worker process bridging Rust Tauri IPC to LlamaCppProvider, AIEngine, HardwareMonitor & MemoryManager.
+
+Runs as a single child process managed by Tauri's lifecycle hooks and exits
+immediately on `shutdown` or EOF so zero residual processes remain.
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict
+import json
+from pathlib import Path
+import sys
+import threading
+from typing import Any, Dict
+
+from ai.diagnostics import export_diagnostics_bundle
+from ai.engine import AIEngine
+from ai.enhancement import EnhancedPromptDraft
+from ai.errors import build_error_envelope
+from ai.hardware import DegradationPolicy, HardwareMonitor, HardwareSnapshot, ResourceBudgeter
+from ai.logging_config import setup_logging
+from ai.memory import MemoryManager
+from ai.models.gguf_inspector import inspect_gguf
+from ai.models.verifier import verify_file_sha256
+from ai.providers.base import GenerationConfig
+from ai.providers.llama_cpp_provider import LlamaCppProvider
+from ai.rag import RagPipeline
+from ai.security import PermissionDeniedError, PermissionGate, UnsafePathError, validate_safe_local_path
+from config import load_config
+from config.config_loader import DATA_ROOT, PROJECT_ROOT
+from database import DatabaseManager
+
+_EMIT_LOCK = threading.Lock()
+
+
+def _emit(payload: Dict[str, Any]) -> None:
+    with _EMIT_LOCK:
+        sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+
+
+def _emit_error(
+    req_id: Any,
+    code: str,
+    detail: str = "",
+    *,
+    session_id: Any = None,
+) -> None:
+    env = build_error_envelope(code, detail=detail)
+    payload: Dict[str, Any] = {
+        "type": "error",
+        "id": req_id,
+        "error": detail or env.message,
+        "error_envelope": env.to_dict(),
+    }
+    if session_id is not None:
+        payload["session_id"] = session_id
+    _emit(payload)
+
+
+def main() -> int:
+    cfg = load_config()
+    setup_logging(cfg)
+    provider = LlamaCppProvider()
+    db_rel = cfg["paths"]["database"]
+    db_path = db_rel if (db_rel.startswith("/") or ":" in db_rel) else str(DATA_ROOT / db_rel)
+    db = DatabaseManager(db_path)
+    memory_mgr = MemoryManager(db, cfg)
+
+    def _on_hw_sample(snapshot: HardwareSnapshot, policy: DegradationPolicy) -> None:
+        _emit({"type": "hardware", "snapshot": snapshot.to_dict(), "policy": policy.to_dict()})
+
+    def _on_hw_emergency(snapshot: HardwareSnapshot, policy: DegradationPolicy) -> None:
+        provider.cancel()
+        rag_pipeline.unload_embedder()
+        _emit(
+            {
+                "type": "hardware_warning",
+                "tier": policy.tier,
+                "message": policy.warning_message,
+                "snapshot": snapshot.to_dict(),
+            }
+        )
+
+    hw_monitor = HardwareMonitor(
+        cfg,
+        on_sample=_on_hw_sample,
+        on_emergency=_on_hw_emergency,
+    )
+    rag_pipeline = RagPipeline(db, cfg, hardware_monitor=hw_monitor)
+    memory_mgr.embedder = rag_pipeline.embedder
+    budgeter = ResourceBudgeter(hw_monitor, cfg)
+    perm_gate = PermissionGate(db)
+    engine = AIEngine(cfg, hardware_monitor=hw_monitor)
+    drafts: Dict[str, EnhancedPromptDraft] = {}
+    gen_thread: threading.Thread | None = None
+    hw_monitor.start()
+
+    def _record_stats(stats: Dict[str, Any], params_dict: Dict[str, Any]) -> None:
+        try:
+            with DatabaseManager(db_path) as stats_db:
+                stats_db.statistics.record(
+                    tokens_generated=int(stats.get("tokens_generated", 0)),
+                    tokens_per_second=float(stats.get("tokens_per_second", 0.0)),
+                    peak_ram_mb=float(stats.get("peak_ram_mb", 0.0)),
+                    session_id=params_dict.get("session_id"),
+                    model_id=params_dict.get("model_id") or provider.health().get("model_name"),
+                )
+        except Exception:
+            pass
+
+    def _run_stream(req_id: str, final_prompt: str, params: GenerationConfig, params_dict: Dict[str, Any]) -> None:
+        sid = params_dict.get("session_id")
+        try:
+            for token in provider.iter_tokens(final_prompt, params):
+                _emit({"type": "token", "id": req_id, "session_id": sid, "token": token})
+            stats = provider.statistics()
+            _record_stats(stats, params_dict)
+            _emit({"type": "done", "id": req_id, "session_id": sid, "statistics": stats})
+        except Exception as exc:
+            _emit({"type": "error", "id": req_id, "session_id": sid, "error": str(exc)})
+
+    try:
+        for raw_line in sys.stdin:
+            line = raw_line.strip()
+            if not line:
+                continue
+            try:
+                req = json.loads(line)
+            except json.JSONDecodeError as exc:
+                _emit({"type": "error", "id": None, "error": f"Invalid JSON: {exc}"})
+                continue
+
+            cmd = req.get("cmd")
+            req_id = req.get("id")
+
+            try:
+                if cmd == "load":
+                    raw_path = str(req.get("model_path") or cfg["model"]["default_file"])
+                    candidate = Path(raw_path)
+                    if not candidate.is_absolute():
+                        if (DATA_ROOT / candidate).is_file():
+                            candidate = DATA_ROOT / candidate
+                        elif (PROJECT_ROOT / candidate).is_file():
+                            candidate = PROJECT_ROOT / candidate
+                    budget = budgeter.check_model_load(candidate)
+                    if not budget.allowed:
+                        _emit_error(req_id, budget.error_code or "TAEL_ERR_RAM_PRESSURE", budget.message)
+                        continue
+                    provider.load(str(candidate), cfg)
+                    _emit({"type": "ok", "id": req_id, "health": provider.health(), "statistics": provider.statistics()})
+                elif cmd == "model_inspect":
+                    raw_path = str(req.get("model_path") or cfg["model"]["default_file"])
+                    candidate = Path(raw_path)
+                    if not candidate.is_absolute():
+                        if (DATA_ROOT / candidate).is_file():
+                            candidate = DATA_ROOT / candidate
+                        elif (PROJECT_ROOT / candidate).is_file():
+                            candidate = PROJECT_ROOT / candidate
+                    meta = inspect_gguf(candidate, default_ctx=int(cfg["model"].get("context_length", 4096)))
+                    _emit({"type": "ok", "id": req_id, "metadata": meta.to_dict()})
+                elif cmd == "enhance_prompt":
+                    raw_prompt = str(req.get("prompt", ""))
+                    use_model = bool(req.get("use_model", False))
+                    draft = engine.create_enhancement_draft(raw_prompt, provider=provider, use_model=use_model)
+                    drafts[draft.draft_id] = draft
+                    _emit({"type": "ok", "id": req_id, "draft": asdict(draft)})
+                elif cmd == "resolve_prompt":
+                    draft_id = str(req.get("draft_id", ""))
+                    action = str(req.get("action", "approve"))
+                    edited_prompt = req.get("edited_prompt")
+                    draft = drafts.pop(draft_id, None)
+                    if draft is None:
+                        _emit({"type": "error", "id": req_id, "error": f"Unknown draft_id: {draft_id}"})
+                        continue
+                    final_prompt = engine.resolve_draft(
+                        draft,
+                        action,  # type: ignore[arg-type]
+                        edited_prompt=edited_prompt,
+                        db=db,
+                    )
+                    _emit({"type": "ok", "id": req_id, "final_prompt": final_prompt, "status": draft.status})
+                elif cmd == "detect_params":
+                    prompt = str(req.get("prompt", ""))
+                    has_rag = bool(req.get("has_rag_context", False))
+                    adaptive_enabled = req.get("adaptive_enabled")
+                    res = engine.adaptive.resolve(
+                        prompt,
+                        cfg,
+                        has_rag_context=has_rag,
+                        adaptive_enabled=adaptive_enabled,
+                        hardware_caps=hw_monitor.current_policy().to_hardware_caps(),
+                    )
+                    _emit(
+                        {
+                            "type": "ok",
+                            "id": req_id,
+                            "task_type": res.task_type,
+                            "adaptive_enabled": res.adaptive_enabled,
+                            "config": asdict(res.config),
+                            "analysis": res.analysis.to_dict() if res.analysis else None,
+                        }
+                    )
+                elif cmd == "hardware_status":
+                    snapshot, policy = hw_monitor.sample_once()
+                    _emit(
+                        {
+                            "type": "ok",
+                            "id": req_id,
+                            "snapshot": snapshot.to_dict(),
+                            "policy": policy.to_dict(),
+                        }
+                    )
+                elif cmd == "memory_get_settings":
+                    _emit({"type": "ok", "id": req_id, "settings": memory_mgr.get_settings().to_dict()})
+                elif cmd == "memory_set_settings":
+                    updated = memory_mgr.update_settings(
+                        remember_chats=req.get("remember_chats"),
+                        remember_personal_info=req.get("remember_personal_info"),
+                        remember_long_term=req.get("remember_long_term"),
+                    )
+                    _emit({"type": "ok", "id": req_id, "settings": updated.to_dict()})
+                elif cmd == "memory_list":
+                    items = memory_mgr.list_memories(category=req.get("category"))
+                    _emit({"type": "ok", "id": req_id, "memories": items})
+                elif cmd == "memory_add":
+                    saved = memory_mgr.save_memory(
+                        str(req.get("category", "long_term")),
+                        str(req.get("content", "")),
+                        source_session_id=req.get("session_id"),
+                        source_type=str(req.get("source_type", "manual")),
+                    )
+                    _emit({"type": "ok", "id": req_id, "memory": saved, "stored": saved is not None})
+                elif cmd == "memory_update":
+                    updated_mem = memory_mgr.update_memory(
+                        str(req.get("memory_id", "")),
+                        str(req.get("content", "")),
+                        category=req.get("category"),
+                    )
+                    _emit({"type": "ok", "id": req_id, "memory": updated_mem})
+                elif cmd == "memory_delete":
+                    deleted = memory_mgr.delete_memory(str(req.get("memory_id", "")))
+                    _emit({"type": "ok", "id": req_id, "deleted": deleted})
+                elif cmd == "session_create":
+                    sess = memory_mgr.create_session(
+                        title=str(req.get("title", "New Chat")),
+                        model_id=req.get("model_id"),
+                    )
+                    _emit({"type": "ok", "id": req_id, "session": sess})
+                elif cmd == "session_list":
+                    _emit({"type": "ok", "id": req_id, "sessions": memory_mgr.list_sessions()})
+                elif cmd == "session_messages":
+                    sid = str(req.get("session_id", ""))
+                    _emit({"type": "ok", "id": req_id, "messages": memory_mgr.get_conversation_history(sid)})
+                elif cmd == "session_add_message":
+                    sid = str(req.get("session_id", ""))
+                    role = str(req.get("role", "user"))
+                    content = str(req.get("content", ""))
+                    saved_msg = memory_mgr.add_message(
+                        sid,
+                        role,
+                        content,
+                        enhanced_prompt=req.get("enhanced_prompt"),
+                        token_count=int(req.get("token_count", 0)),
+                    )
+                    extracted_memories = (
+                        memory_mgr.extract_and_store_from_message(content, session_id=sid)
+                        if role == "user"
+                        else []
+                    )
+                    _emit(
+                        {
+                            "type": "ok",
+                            "id": req_id,
+                            "message": saved_msg,
+                            "extracted_memories": extracted_memories,
+                        }
+                    )
+                elif cmd == "session_delete":
+                    sid = str(req.get("session_id", ""))
+                    _emit({"type": "ok", "id": req_id, "deleted": memory_mgr.delete_session(sid)})
+                elif cmd == "session_rename":
+                    sid = str(req.get("session_id", ""))
+                    title = str(req.get("title", ""))
+                    _emit({"type": "ok", "id": req_id, "session": memory_mgr.rename_session(sid, title)})
+                elif cmd == "session_export":
+                    sid = str(req.get("session_id", ""))
+                    fmt = str(req.get("format", "markdown"))
+                    _emit({"type": "ok", "id": req_id, "content": memory_mgr.export_session(sid, fmt=fmt), "format": fmt})
+                elif cmd == "settings_get_all":
+                    _emit({"type": "ok", "id": req_id, "settings": db.settings.list_all(), "config": cfg})
+                elif cmd == "settings_set":
+                    key = str(req.get("key", ""))
+                    val = str(req.get("value", ""))
+                    row = db.settings.set(key, val)
+                    _emit({"type": "ok", "id": req_id, "setting": row})
+                elif cmd == "settings_reset":
+                    defaults_cfg = load_config(user_path=None)
+                    db.settings.set("ai.adaptive_enabled", str(bool(defaults_cfg["adaptive_parameters"].get("enabled", True))).lower())
+                    db.settings.set("ai.prompt_enhancement_enabled", str(bool(defaults_cfg["prompt_enhancement"].get("enabled", True))).lower())
+                    mem_defaults = defaults_cfg["memory"]
+                    updated_mem = memory_mgr.update_settings(
+                        remember_chats=bool(mem_defaults.get("remember_chats", True)),
+                        remember_personal_info=bool(mem_defaults.get("remember_personal_info", False)),
+                        remember_long_term=bool(mem_defaults.get("remember_long_term", False)),
+                    )
+                    _emit({"type": "ok", "id": req_id, "settings": db.settings.list_all(), "memory_settings": updated_mem.to_dict()})
+                elif cmd == "rag_ingest":
+                    try:
+                        ingest_path = validate_safe_local_path(str(req.get("file_path", "")))
+                        perm_gate.require("document_ingest", scope=str(ingest_path))
+                    except (UnsafePathError, PermissionDeniedError) as sec_exc:
+                        _emit_error(req_id, "TAEL_ERR_INVALID_INPUT", str(sec_exc))
+                        continue
+                    budget = budgeter.check_rag_ingest(ingest_path)
+                    if not budget.allowed:
+                        _emit_error(req_id, budget.error_code or "TAEL_ERR_RAG_PAUSED", budget.message)
+                        continue
+                    res = rag_pipeline.ingest_file(ingest_path)
+                    _emit({"type": "ok", "id": req_id, "document": asdict(res)})
+                elif cmd == "rag_search":
+                    hits = rag_pipeline.retrieve(
+                        str(req.get("query", "")),
+                        top_k=req.get("top_k"),
+                    )
+                    _emit({"type": "ok", "id": req_id, "hits": hits})
+                elif cmd == "global_search":
+                    mem_settings = memory_mgr.get_settings()
+                    hits = rag_pipeline.search_service.search_all(
+                        str(req.get("query", "")),
+                        scope=str(req.get("scope", "all")),  # type: ignore[arg-type]
+                        limit=int(req.get("limit", 12)),
+                        user_id=memory_mgr.user_id,
+                        remember_chats=mem_settings.remember_chats,
+                        remember_personal=mem_settings.remember_personal_info,
+                        remember_long_term=mem_settings.remember_long_term,
+                    )
+                    _emit({"type": "ok", "id": req_id, "results": hits})
+                elif cmd == "rag_list_documents":
+                    _emit({"type": "ok", "id": req_id, "documents": db.documents.list_all()})
+                elif cmd == "rag_delete_document":
+                    did = str(req.get("document_id", ""))
+                    _emit({"type": "ok", "id": req_id, "deleted": db.documents.delete(did)})
+                elif cmd == "rag_unload_embedder":
+                    rag_pipeline.unload_embedder()
+                    _emit({"type": "ok", "id": req_id, "unloaded": True})
+                elif cmd == "diagnostics_export":
+                    out_path = export_diagnostics_bundle(DATA_ROOT, cfg, hw_monitor, provider)
+                    _emit({"type": "ok", "id": req_id, "path": str(out_path)})
+                elif cmd == "data_wipe_all":
+                    if not bool(req.get("confirm", False)):
+                        _emit_error(req_id, "TAEL_ERR_INVALID_INPUT", "Explicit confirm=true is required to wipe all data.")
+                        continue
+                    memory_mgr.close_session_cleanup()
+                    for tbl in (
+                        "embeddings",
+                        "memory_embeddings",
+                        "document_chunks",
+                        "documents",
+                        "messages",
+                        "chat_sessions",
+                        "memories",
+                        "prompt_history",
+                        "statistics",
+                    ):
+                        db.conn.execute(f"DELETE FROM {tbl}")  # type: ignore[union-attr]
+                    db.conn.commit()  # type: ignore[union-attr]
+                    db.audit_log.record("wipe_all_data", "allow_once", tool_name="wipe_all_data", detail="User confirmed full local data wipe")
+                    _emit({"type": "ok", "id": req_id, "wiped": True})
+                elif cmd == "audit_list":
+                    _emit({"type": "ok", "id": req_id, "entries": db.audit_log.list_recent(limit=int(req.get("limit", 30)))})
+                elif cmd == "verify_checksum":
+                    try:
+                        res = verify_file_sha256(
+                            str(req.get("file_path", "")),
+                            str(req.get("expected_sha256", "")),
+                        )
+                        _emit({"type": "ok", "id": req_id, "verification": res})
+                    except UnsafePathError as sec_exc:
+                        _emit_error(req_id, "TAEL_ERR_INVALID_INPUT", str(sec_exc))
+                elif cmd == "stream":
+                    if gen_thread is not None and gen_thread.is_alive():
+                        _emit({"type": "error", "id": req_id, "error": "Generation already in progress"})
+                        continue
+                    prompt = str(req.get("prompt", ""))
+                    params_dict = req.get("params") or {}
+                    try:
+                        if params_dict.get("use_context_builder"):
+                            manual_overrides: Dict[str, Any] = {}
+                            if params_dict.get("adaptive_enabled") is False:
+                                for key in ("temperature", "top_p", "max_tokens"):
+                                    if params_dict.get(key) is not None:
+                                        manual_overrides[key] = params_dict[key]
+
+                            prepared = engine.prepare_prompt(
+                                prompt,
+                                memories=params_dict.get("memories"),
+                                rag_chunks=params_dict.get("rag_chunks"),
+                                history=params_dict.get("history"),
+                                memory_manager=memory_mgr,
+                                rag_pipeline=rag_pipeline,
+                                use_rag=bool(params_dict.get("use_rag", False)),
+                                rag_document_id=params_dict.get("rag_document_id"),
+                                session_id=params_dict.get("session_id"),
+                                adaptive_enabled=params_dict.get("adaptive_enabled"),
+                                manual_overrides=manual_overrides or None,
+                            )
+                            final_prompt = prepared.context.rendered_prompt
+                            params = prepared.parameters.config
+                            if not params.stop_sequences:
+                                params.stop_sequences = ["\n[USER]", "[USER]"]
+                        else:
+                            caps = hw_monitor.current_policy().to_hardware_caps()
+                            final_prompt = prompt
+                            params = GenerationConfig(
+                                temperature=float(params_dict.get("temperature", cfg["model"]["temperature"])),
+                                top_p=float(params_dict.get("top_p", cfg["model"]["top_p"])),
+                                max_tokens=min(int(params_dict.get("max_tokens", cfg["model"]["max_tokens"])), caps["max_tokens"]),
+                                context_length=min(
+                                    int(params_dict.get("context_length", cfg["model"]["context_length"])),
+                                    caps["max_context_length"],
+                                ),
+                                threads=min(int(params_dict.get("threads", cfg["model"]["threads"])), caps["max_threads"]),
+                                batch_size=min(int(params_dict.get("batch_size", cfg["model"]["batch_size"])), caps["max_batch_size"]),
+                                stop_sequences=params_dict.get("stop_sequences"),
+                            )
+                    except Exception as exc:
+                        _emit({"type": "error", "id": req_id, "error": str(exc)})
+                        continue
+
+                    gen_thread = threading.Thread(
+                        target=_run_stream,
+                        args=(str(req_id), final_prompt, params, params_dict),
+                        daemon=True,
+                    )
+                    gen_thread.start()
+                elif cmd == "cancel":
+                    provider.cancel()
+                    active = gen_thread is not None and gen_thread.is_alive()
+                    _emit({"type": "ok", "id": req_id, "cancelled": True, "active": active})
+                elif cmd == "unload":
+                    provider.unload()
+                    _emit({"type": "ok", "id": req_id, "health": provider.health()})
+                elif cmd == "health":
+                    _emit({"type": "ok", "id": req_id, "health": provider.health()})
+                elif cmd == "statistics":
+                    _emit({"type": "ok", "id": req_id, "statistics": provider.statistics()})
+                elif cmd == "shutdown":
+                    hw_monitor.stop()
+                    memory_mgr.close_session_cleanup()
+                    rag_pipeline.unload_embedder()
+                    provider.unload()
+                    _emit({"type": "ok", "id": req_id, "shutdown": True})
+                    break
+                else:
+                    _emit({"type": "error", "id": req_id, "error": f"Unknown command: {cmd}"})
+            except Exception as exc:
+                _emit({"type": "error", "id": req_id, "error": str(exc)})
+    finally:
+        hw_monitor.stop()
+        memory_mgr.close_session_cleanup()
+        rag_pipeline.unload_embedder()
+        provider.unload()
+        db.close()
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

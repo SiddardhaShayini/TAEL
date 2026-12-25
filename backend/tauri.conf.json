@@ -1,0 +1,75 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "TAEL",
+  "version": "6.0.0",
+  "identifier": "com.tael.app",
+  "build": {
+    "beforeDevCommand": "npm --prefix ../frontend run dev",
+    "devUrl": "http://localhost:5173",
+    "beforeBuildCommand": "npm --prefix ../frontend run build",
+    "frontendDist": "../frontend/dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "TAEL",
+        "width": 1100,
+        "height": 720,
+        "minWidth": 800,
+        "minHeight": 560,
+        "resizable": true,
+        "fullscreen": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data: asset:; style-src 'self' 'unsafe-inline'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis", "msi"],
+    "publisher": "Siddardha Shayini",
+    "copyright": "Copyright (c) 2026 Siddardha Shayini (Apache-2.0)",
+    "shortDescription": "TAEL — Local-first, privacy-first AI platform",
+    "longDescription": "Task-Adaptive Efficient Language AI (TAEL) delivers offline local LLM inference, RAG, and user-controlled memory on everyday hardware.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
+    "resources": {
+      "../ai/*.py": "ai/",
+      "../ai/analyzer/*.py": "ai/analyzer/",
+      "../ai/embeddings/*.py": "ai/embeddings/",
+      "../ai/embeddings/models/bge-small-en-v1.5/config.json": "ai/embeddings/models/bge-small-en-v1.5/config.json",
+      "../ai/embeddings/models/bge-small-en-v1.5/tokenizer.json": "ai/embeddings/models/bge-small-en-v1.5/tokenizer.json",
+      "../ai/embeddings/models/bge-small-en-v1.5/tokenizer_config.json": "ai/embeddings/models/bge-small-en-v1.5/tokenizer_config.json",
+      "../ai/embeddings/models/bge-small-en-v1.5/special_tokens_map.json": "ai/embeddings/models/bge-small-en-v1.5/special_tokens_map.json",
+      "../ai/embeddings/models/bge-small-en-v1.5/onnx/model.onnx": "ai/embeddings/models/bge-small-en-v1.5/onnx/model.onnx",
+      "../ai/enhancement/*.py": "ai/enhancement/",
+      "../ai/hardware/*.py": "ai/hardware/",
+      "../ai/inference/*.py": "ai/inference/",
+      "../ai/memory/*.py": "ai/memory/",
+      "../ai/models/*.py": "ai/models/",
+      "../ai/parameters/*.py": "ai/parameters/",
+      "../ai/prompts/*.py": "ai/prompts/",
+      "../ai/providers/*.py": "ai/providers/",
+      "../ai/rag/*.py": "ai/rag/",
+      "../ai/security/*.py": "ai/security/",
+      "../config/*.py": "config/",
+      "../config/default.toml": "config/default.toml",
+      "../database/*.py": "database/",
+      "../database/*.sql": "database/",
+      "../database/migrations/*.sql": "database/migrations/",
+      "../shared/*": "shared/",
+      "../tael-core/tael_core/*.py": "tael-core/tael_core/"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "displayLanguageSelector": false
+      }
+    }
+  }
+}

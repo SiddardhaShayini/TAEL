@@ -1,0 +1,144 @@
+export type ViewTab = "chat" | "documents" | "memory" | "models" | "settings";
+
+export interface ChatSession {
+  id: string;
+  user_id: string;
+  title: string;
+  model_id?: string | null;
+  created_at?: string;
+  updated_at?: string;
+  ephemeral?: boolean;
+}
+
+export interface ChatMessage {
+  id?: string;
+  role: "system" | "user" | "assistant" | "tool";
+  content: string;
+  enhanced_prompt?: string | null;
+}
+
+export interface PromptAnalysis {
+  primary_intent: string;
+  secondary_intents: string[];
+  complexity: "low" | "medium" | "high";
+  clarity_score: number;
+  ambiguity_reasons: string[];
+  detected_languages: string[];
+  detected_domains: string[];
+  constraints: string[];
+  needs_rag: boolean;
+  needs_memory: boolean;
+  needs_step_by_step: boolean;
+  should_enhance: boolean;
+  recommended_task_type: string;
+  word_count: number;
+}
+
+export interface PromptDraft {
+  draft_id: string;
+  original_prompt: string;
+  enhanced_prompt: string;
+  status: "pending_review" | "approved" | "edited" | "skipped";
+  method: "deterministic" | "model";
+  analysis?: PromptAnalysis | null;
+}
+
+export interface MemorySettings {
+  remember_chats: boolean;
+  remember_personal_info: boolean;
+  remember_long_term: boolean;
+}
+
+export interface MemoryItem {
+  id: string;
+  category: "personal" | "long_term" | "preference";
+  content: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DocumentItem {
+  id: string;
+  filename: string;
+  file_path: string;
+  mime_type: string;
+  file_size_bytes: number;
+  status: "pending" | "indexed" | "failed";
+  created_at: string;
+}
+
+export interface RagHit {
+  chunk_id: string;
+  filename: string;
+  chunk_index: number;
+  page_number?: number | null;
+  section_title?: string | null;
+  citation?: string;
+  content: string;
+  distance: number;
+  rrf_score?: number;
+}
+
+export interface GlobalSearchResult {
+  kind: "document" | "chat" | "memory";
+  id: string;
+  title: string;
+  snippet: string;
+  session_id?: string | null;
+  document_id?: string | null;
+  score: number;
+}
+
+export interface LocalModelInfo {
+  id: string;
+  name: string;
+  file_path: string;
+  size_mb: number;
+}
+
+export interface GgufMetadata {
+  file_path: string;
+  filename: string;
+  valid_gguf: boolean;
+  version: number;
+  architecture: string;
+  model_name: string;
+  quantization: string;
+  context_length: number;
+  file_size_mb: number;
+  estimated_ram_mb: number;
+}
+
+export interface ModelHealth {
+  loaded: boolean;
+  generating: boolean;
+  model_path: string | null;
+  model_name: string | null;
+  context_length?: number;
+  threads?: number;
+  rss_mb?: number;
+}
+
+export interface ModelStatistics {
+  tokens_generated: number;
+  tokens_per_second: number;
+  peak_ram_mb: number;
+  load_time_ms?: number;
+}
+
+export interface HardwareSnapshot {
+  total_ram_mb: number;
+  available_ram_mb: number;
+  process_rss_mb: number;
+  cpu_percent: number;
+  tier: "normal" | "constrained" | "critical" | "emergency";
+  warning_message: string | null;
+}
+
+export interface AdaptiveSettings {
+  adaptiveEnabled: boolean;
+  promptEnhancementEnabled: boolean;
+  temperature: number;
+  topP: number;
+  maxTokens: number;
+}

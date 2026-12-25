@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tael-core"
+version = "5.1.0"
+description = "Shared local-first AI core for TAEL AI v5 and TAEL Agent v6"
+requires-python = ">=3.12"
+license = { text = "Apache-2.0" }
+dependencies = [
+  "loguru>=0.7.2,<1.0.0",
+  "psutil>=5.9.8,<8.0.0",
+  "sqlite-vec>=0.1.6,<1.0.0",
+  "llama-cpp-python>=0.3.0,<1.0.0",
+  "pymupdf>=1.24.0,<2.0.0",
+  "pytesseract>=0.3.13,<1.0.0",
+  "pillow>=10.0.0,<13.0.0",
+  "onnxruntime>=1.18.0,<2.0.0",
+  "tokenizers>=0.19.0,<1.0.0",
+  "numpy>=1.26.0,<3.0.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["tael_core*"]

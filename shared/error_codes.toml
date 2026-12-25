@@ -1,0 +1,49 @@
+# TAEL Shared Structured Error Codes (v1.0.0)
+# Consumed by tael-core, tael-ai (Rust/Python/React), and future tael-agent.
+
+schema_version = "1.0.0"
+
+[errors.TAEL_ERR_MODEL_NOT_FOUND]
+message = "GGUF model file could not be found at the configured path."
+recoverable = true
+user_action = "Open Models & Settings and browse for a valid .gguf file."
+
+[errors.TAEL_ERR_MODEL_NOT_LOADED]
+message = "No local GGUF model is currently loaded."
+recoverable = true
+user_action = "Load a local GGUF model before starting generation."
+
+[errors.TAEL_ERR_MEMORY_DISABLED]
+message = "The requested memory tier is disabled by user privacy settings."
+recoverable = true
+user_action = "Enable the corresponding switch in the Memory tab if you want to store this tier."
+
+[errors.TAEL_ERR_RAM_PRESSURE]
+message = "Available system RAM is below the safe threshold for 8 GB hardware."
+recoverable = true
+user_action = "Close unused applications or unload the embedding/LLM model."
+
+[errors.TAEL_ERR_RAG_PAUSED]
+message = "Document indexing paused due to Critical/Emergency RAM pressure."
+recoverable = true
+user_action = "Wait for system RAM to stabilize before resuming document indexing."
+
+[errors.TAEL_ERR_OCR_UNAVAILABLE]
+message = "Tesseract OCR binary was not found on this machine."
+recoverable = true
+user_action = "Install Tesseract OCR or select a text-based PDF/Markdown file."
+
+[errors.TAEL_ERR_IPC_TIMEOUT]
+message = "The local AI worker did not respond within the expected timeout."
+recoverable = true
+user_action = "Retry the operation or reload the model if it is still initializing."
+
+[errors.TAEL_ERR_INVALID_INPUT]
+message = "The request payload failed validation."
+recoverable = true
+user_action = "Check the input parameters and try again."
+
+[errors.TAEL_ERR_DB_FAILURE]
+message = "A local SQLite database operation failed."
+recoverable = false
+user_action = "Check disk space and file permissions in the TAEL data directory."

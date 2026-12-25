@@ -1,0 +1,71 @@
+# TAEL — Default Configuration
+# User overrides should be placed in config/user.toml (merged on top of these defaults).
+
+[app]
+name = "TAEL"
+version = "6.0.0"
+environment = "local"
+offline_only = true
+
+[paths]
+database = "database/tael.db"
+models_dir = "ai/models"
+documents_dir = "documents"
+logs_dir = "logs"
+embeddings_model_dir = "ai/embeddings/models"
+tesseract_path = ""
+
+[model]
+default_id = "ministral-3-3b-instruct-2512-q4_k_m"
+default_file = "ai/models/Ministral-3-3B-Instruct-2512-Q4_K_M.gguf"
+quantization = "Q4_K_M"
+context_length = 4096
+max_tokens = 1024
+batch_size = 256
+threads = 4
+temperature = 0.7
+top_p = 0.9
+
+[hardware]
+monitor_interval_seconds = 2.0
+normal_free_ram_mb = 2560
+constrained_free_ram_mb = 1536
+critical_free_ram_mb = 1228
+emergency_free_ram_mb = 700
+max_threads = 4
+constrained_context_length = 2048
+constrained_batch_size = 128
+critical_threads = 2
+
+[memory]
+remember_chats = true
+remember_personal_info = false
+remember_long_term = false
+
+[prompt_enhancement]
+enabled = true
+require_human_approval = true
+
+[adaptive_parameters]
+enabled = true
+
+[rag]
+chunk_size_chars = 800
+chunk_overlap_chars = 120
+embedding_batch_size = 8
+embedding_dim = 384
+top_k = 4
+embedding_model_name = "BAAI/bge-small-en-v1.5"
+
+[logging]
+level = "INFO"
+log_file = "tael.log"
+rotation = "5 MB"
+retention = 3
+compression = "zip"
+console = true
+
+[security]
+allow_network_tools = false
+default_tool_timeout_seconds = 15
+max_tool_output_bytes = 16384
