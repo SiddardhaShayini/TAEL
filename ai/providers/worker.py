@@ -35,6 +35,11 @@ _TAEL_CORE_DIR = PROJECT_ROOT / "tael-core"
 if _TAEL_CORE_DIR.is_dir() and str(_TAEL_CORE_DIR) not in sys.path:
     sys.path.insert(0, str(_TAEL_CORE_DIR))
 
+_TAEL_AGENT_DIR = PROJECT_ROOT / "tael-agent"
+if _TAEL_AGENT_DIR.is_dir() and str(_TAEL_AGENT_DIR) not in sys.path:
+    sys.path.insert(0, str(_TAEL_AGENT_DIR))
+
+from tael_agent import TaelAgent, ToolManifest
 from tael_core.configuration import ConfigError, reset_user_overrides, set_config_key
 from tael_core.database import checkpoint_wal
 from tael_core.models import evaluate_model_compatibility, infer_quantization
@@ -136,6 +141,25 @@ def main() -> int:
     budgeter = ResourceBudgeter(hw_monitor, cfg)
     perm_gate = PermissionGate(db)
     engine = AIEngine(cfg, hardware_monitor=hw_monitor)
+    agent = TaelAgent(
+        db,
+        cfg,
+        hardware_monitor=hw_monitor,
+        on_state_change=lambda ctx: _emit({"type": "agent_state", "context": ctx.to_dict()}),
+        on_step_event=lambda payload: _emit({"type": "agent_step", **payload}),
+    )
+    agent.tools.register_manifest(
+        ToolManifest(
+            name="rag_search",
+            category="research",
+            description="Search local indexed documents via Hybrid RAG.",
+            permission="rag_read",
+            risk_level="low",
+            requires_workspace=False,
+            destructive=False,
+        ),
+        handler=lambda args: rag_pipeline.search(str(args.get("query", "")), top_k=4),
+    )
     drafts: Dict[str, EnhancedPromptDraft] = {}
     gen_thread: threading.Thread | None = None
     hw_monitor.start()
@@ -542,6 +566,44 @@ def main() -> int:
                     ]
                     plugins = [p.to_dict() for p in discover_plugins(DATA_ROOT / "plugins")]
                     _emit({"type": "ok", "id": req_id, "history": rows, "plugins": plugins})
+                elif cmd == "agent_plan":
+                    goal = str(req.get("goal") or "").strip()
+                    if not goal:
+                        _emit_error(req_id, "TAEL_ERR_INVALID_INPUT", "Agent goal must not be empty.")
+                        continue
+                    status = agent.start_plan(
+                        goal,
+                        workspace=req.get("workspace"),
+                        use_rag=bool(req.get("use_rag", False)),
+                        session_id=req.get("session_id"),
+                    )
+                    _emit({"type": "ok", "id": req_id, "agent": status})
+                elif cmd == "agent_approve":
+                    run_id = str(req.get("run_id") or "").strip()
+                    res = agent.approve_plan(run_id)
+                    _emit({"type": "ok", "id": req_id, "result": res.to_dict()})
+                elif cmd == "agent_regenerate":
+                    run_id = str(req.get("run_id") or "").strip()
+                    status = agent.regenerate_plan(run_id)
+                    _emit({"type": "ok", "id": req_id, "agent": status})
+                elif cmd == "agent_cancel":
+                    run_id = str(req.get("run_id") or "").strip()
+                    status = agent.cancel_run(run_id)
+                    _emit({"type": "ok", "id": req_id, "agent": status})
+                elif cmd == "agent_pause":
+                    run_id = str(req.get("run_id") or "").strip()
+                    status = agent.pause_run(run_id)
+                    _emit({"type": "ok", "id": req_id, "agent": status})
+                elif cmd == "agent_resume":
+                    run_id = str(req.get("run_id") or "").strip()
+                    res = agent.resume_run(run_id)
+                    _emit({"type": "ok", "id": req_id, "result": res.to_dict()})
+                elif cmd == "agent_status":
+                    run_id = str(req.get("run_id") or "").strip()
+                    status = agent.get_run_status(run_id)
+                    _emit({"type": "ok", "id": req_id, "agent": status})
+                elif cmd == "agent_list_tools":
+                    _emit({"type": "ok", "id": req_id, "tools": agent.list_tools()})
                 elif cmd == "shutdown":
                     hw_monitor.stop()
                     memory_mgr.close_session_cleanup()

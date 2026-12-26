@@ -63,6 +63,14 @@ pub fn run() {
             commands::session::audit_list,
             commands::session::updater_check,
             commands::session::updater_history,
+            commands::agent::agent_plan,
+            commands::agent::agent_approve,
+            commands::agent::agent_regenerate,
+            commands::agent::agent_cancel,
+            commands::agent::agent_pause,
+            commands::agent::agent_resume,
+            commands::agent::agent_status,
+            commands::agent::agent_list_tools,
         ])
         .on_window_event(|window, event| {
             if matches!(event, WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed) {

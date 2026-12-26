@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  AgentRunStatus,
   ChatMessage,
   ChatSession,
   DocumentItem,
@@ -15,6 +16,7 @@ import type {
   ModelStatistics,
   PromptDraft,
   RagHit,
+  ToolManifest,
   UpdateCheckResult,
 } from "@/types/tael";
 
@@ -280,6 +282,44 @@ export const taelIpc = {
       manifestUrl: manifestUrl ?? null,
     });
     return res.result;
+  },
+
+  // Agent (v6.1)
+  agentPlan: async (params: {
+    goal: string;
+    workspace?: string;
+    useRag?: boolean;
+    sessionId?: string;
+  }): Promise<AgentRunStatus> => {
+    const res = await safeInvoke<{ agent: AgentRunStatus }>("agent_plan", {
+      goal: params.goal,
+      workspace: params.workspace ?? null,
+      useRag: params.useRag ?? false,
+      sessionId: params.sessionId ?? null,
+    });
+    return res.agent;
+  },
+  agentApprove: async (runId: string): Promise<Record<string, unknown>> => {
+    const res = await safeInvoke<{ result: Record<string, unknown> }>("agent_approve", {
+      runId,
+    });
+    return res.result;
+  },
+  agentRegenerate: async (runId: string): Promise<AgentRunStatus> => {
+    const res = await safeInvoke<{ agent: AgentRunStatus }>("agent_regenerate", { runId });
+    return res.agent;
+  },
+  agentCancel: async (runId: string): Promise<AgentRunStatus> => {
+    const res = await safeInvoke<{ agent: AgentRunStatus }>("agent_cancel", { runId });
+    return res.agent;
+  },
+  agentStatus: async (runId: string): Promise<AgentRunStatus> => {
+    const res = await safeInvoke<{ agent: AgentRunStatus }>("agent_status", { runId });
+    return res.agent;
+  },
+  agentListTools: async (): Promise<ToolManifest[]> => {
+    const res = await safeInvoke<{ tools: ToolManifest[] }>("agent_list_tools");
+    return res.tools ?? [];
   },
 
   // Event Listeners

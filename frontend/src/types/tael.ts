@@ -185,3 +185,55 @@ export interface AdaptiveSettings {
   topP: number;
   maxTokens: number;
 }
+
+export type AgentState =
+  | "Idle"
+  | "Planning"
+  | "WaitingApproval"
+  | "Running"
+  | "WaitingPermission"
+  | "Paused"
+  | "Completed"
+  | "Cancelled"
+  | "Failed";
+
+export interface AgentPlanStep {
+  id: number;
+  step_index: number;
+  action: string;
+  tool: string;
+  tool_name: string | null;
+  reason: string;
+  description: string;
+  status: "pending" | "running" | "completed" | "skipped" | "failed";
+  args: Record<string, unknown>;
+}
+
+export interface AgentPlan {
+  goal: string;
+  estimated_steps: number;
+  source: string;
+  primary_intent: string;
+  steps: AgentPlanStep[];
+}
+
+export interface ToolManifest {
+  name: string;
+  category: string;
+  description: string;
+  permission: string;
+  risk_level: "low" | "medium" | "high" | "critical";
+  timeout: number;
+  requires_workspace: boolean;
+  destructive: boolean;
+  enabled: boolean;
+}
+
+export interface AgentRunStatus {
+  run_id: string;
+  state: AgentState;
+  plan: AgentPlan;
+  memories_used: string[];
+  tool_results: Array<Record<string, unknown>>;
+  prepared_prompt: string;
+}
