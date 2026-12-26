@@ -39,6 +39,14 @@
     "data_wipe_all",
     "audit_list",
     "verify_checksum",
+    "agent_plan",
+    "agent_approve",
+    "agent_regenerate",
+    "agent_cancel",
+    "agent_pause",
+    "agent_resume",
+    "agent_status",
+    "agent_list_tools",
     "shutdown"
   ],
   "events": [
@@ -47,6 +55,9 @@
     "done",
     "error",
     "hardware",
-    "hardware_warning"
+    "hardware_warning",
+    "agent_state",
+    "agent_step",
+    "agent_permission_request"
   ]
 }

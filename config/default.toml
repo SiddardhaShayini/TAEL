@@ -69,3 +69,9 @@ console = true
 allow_network_tools = false
 default_tool_timeout_seconds = 15
 max_tool_output_bytes = 16384
+
+[agent]
+max_steps = 8
+default_tool_timeout_seconds = 15
+max_tool_output_bytes = 16384
+require_plan_approval = true

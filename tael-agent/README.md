@@ -1,7 +1,10 @@
-# `tael-agent/` — Reserved for TAEL Agent v6
+# `tael-agent/` — TAEL v6.1 Controlled Sequential Agent
 
-This directory is an intentional placeholder for **TAEL Agent v6** (the future autonomous AI agent platform).
+`tael-agent` implements the workspace-scoped, sequential AI Agent engine built on top of `tael-core` (`tael-core/`) and `shared/` contracts.
 
-Per `docs/TAEL_v5_Engineering_Plan.md`:
-- TAEL Agent implementation is **out of scope** for TAEL AI v5.
-- When TAEL Agent v6 begins after `TAEL AI Stable`, it will import `tael_core` (`tael-core/`) and `shared/` directly without duplicating any core runtime, memory, RAG, analyzer, or security code.
+## Core Modules (v6.1 Milestone 1)
+- `tael_agent/state.py`: Explicit Agent state machine (`Idle` → `Planning` → `WaitingApproval` → `Running` → `WaitingPermission` → `Paused` → `Completed` / `Cancelled` / `Failed`), `CancellationToken`, and `AgentExecutionContext`.
+- `tael_agent/planner.py`: Structured JSON planner (`2–8` steps) with `PromptAnalyzer` routing and LLM JSON validation/fallback.
+- `tael_agent/registry.py`: Declarative `ToolManifest` registry, `ToolResultEnvelope`, bounded output truncation (`16384` bytes), and v6.1 terminal-execution guardrail.
+- `tael_agent/tool_runner.py`: Sequential `PermissionGate`-enforced `AgentToolRunner`.
+- `tael_agent/agent_loop.py`: Sequential `TaelAgent` execution loop (`start_plan`, `regenerate_plan`, `approve_plan`, `pause_run`, `resume_run`, `cancel_run`, `get_run_status`).

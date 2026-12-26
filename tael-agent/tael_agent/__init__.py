@@ -1,4 +1,4 @@
-"""TAEL Agent v6 — Autonomous AI Agent Platform built on tael-core."""
+"""TAEL Agent v6.1 — Controlled Sequential AI Agent Platform built on tael-core."""
 
 from __future__ import annotations
 
@@ -20,17 +20,51 @@ if tael_core.CORE_API_VERSION != EXPECTED_CORE_API_VERSION:
     )
 
 from tael_agent.agent_loop import AgentRunResult, TaelAgent
-from tael_agent.planner import AgentPlan, AgentPlanner, PlanStep
+from tael_agent.planner import (
+    AgentPlan,
+    AgentPlanner,
+    MAX_PLAN_STEPS,
+    MIN_PLAN_STEPS,
+    PlanStep,
+    parse_plan_json,
+)
+from tael_agent.registry import (
+    ToolManifest,
+    ToolRegistry,
+    ToolResultEnvelope,
+)
+from tael_agent.state import (
+    ALLOWED_TRANSITIONS,
+    AgentExecutionContext,
+    AgentState,
+    AgentStateMachine,
+    CancellationToken,
+    InvalidStateTransitionError,
+    TERMINAL_STATES,
+)
 from tael_agent.tool_runner import AgentToolRunner, ToolResult, ToolSpec
 
 __all__ = [
+    "ALLOWED_TRANSITIONS",
+    "AgentExecutionContext",
     "AgentPlan",
     "AgentPlanner",
     "AgentRunResult",
+    "AgentState",
+    "AgentStateMachine",
     "AgentToolRunner",
+    "CancellationToken",
     "EXPECTED_CORE_API_VERSION",
+    "InvalidStateTransitionError",
+    "MAX_PLAN_STEPS",
+    "MIN_PLAN_STEPS",
     "PlanStep",
+    "TERMINAL_STATES",
     "TaelAgent",
+    "ToolManifest",
+    "ToolRegistry",
     "ToolResult",
+    "ToolResultEnvelope",
     "ToolSpec",
+    "parse_plan_json",
 ]
