@@ -170,7 +170,15 @@ class TestV61Milestone1AgentEngine(unittest.TestCase):
                 # Missing workspace fails pre-step check for workspace-scoped tool
                 bad_status = agent.start_plan(
                     "Explore missing dir",
-                    workspace=str(Path(tmp) / "nonexistent"),
+                    workspace=None,
+                    llm_plan_fn=lambda _g: json.dumps(
+                        {
+                            "goal": "Explore missing dir",
+                            "steps": [
+                                {"id": 1, "tool": "list_dir", "reason": "List files", "status": "pending"}
+                            ],
+                        }
+                    ),
                 )
                 bad_res = agent.approve_plan(bad_status["run_id"])
                 self.assertEqual(bad_res.state, AgentState.FAILED)

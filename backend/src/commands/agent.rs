@@ -50,8 +50,34 @@ pub async fn agent_approve(
     app: AppHandle,
     runtime: State<'_, ModelRuntimeState>,
     run_id: String,
+    interactive_permissions: Option<bool>,
 ) -> Result<Value, String> {
-    run_agent_cmd(app, runtime, "agent_approve", json!({ "run_id": run_id })).await
+    run_agent_cmd(
+        app,
+        runtime,
+        "agent_approve",
+        json!({
+            "run_id": run_id,
+            "interactive_permissions": interactive_permissions.unwrap_or(true),
+        }),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn agent_permission_respond(
+    app: AppHandle,
+    runtime: State<'_, ModelRuntimeState>,
+    run_id: String,
+    decision: String,
+) -> Result<Value, String> {
+    run_agent_cmd(
+        app,
+        runtime,
+        "agent_permission_respond",
+        json!({ "run_id": run_id, "decision": decision }),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -105,4 +131,34 @@ pub async fn agent_list_tools(
     runtime: State<'_, ModelRuntimeState>,
 ) -> Result<Value, String> {
     run_agent_cmd(app, runtime, "agent_list_tools", json!({})).await
+}
+
+#[tauri::command]
+pub async fn audit_export(
+    app: AppHandle,
+    runtime: State<'_, ModelRuntimeState>,
+    format: Option<String>,
+    limit: Option<u32>,
+) -> Result<Value, String> {
+    run_agent_cmd(
+        app,
+        runtime,
+        "audit_export",
+        json!({
+            "format": format.unwrap_or_else(|| "json".to_string()),
+            "limit": limit.unwrap_or(200),
+        }),
+    )
+    .await
+}
+
+/// Open a native OS folder picker dialog for selecting an approved Agent workspace root.
+#[tauri::command]
+pub async fn pick_workspace_folder() -> Result<Option<String>, String> {
+    let folder = rfd::AsyncFileDialog::new()
+        .set_title("Select Approved Workspace Folder for TAEL Agent")
+        .pick_folder()
+        .await;
+
+    Ok(folder.map(|f| f.path().to_string_lossy().to_string()))
 }

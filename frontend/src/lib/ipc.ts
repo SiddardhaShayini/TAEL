@@ -1,7 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  AgentPermissionChoice,
   AgentRunStatus,
+  AuditLogEntry,
   ChatMessage,
   ChatSession,
   DocumentItem,
@@ -299,11 +301,41 @@ export const taelIpc = {
     });
     return res.agent;
   },
-  agentApprove: async (runId: string): Promise<Record<string, unknown>> => {
+  agentApprove: async (
+    runId: string,
+    interactivePermissions = true
+  ): Promise<Record<string, unknown>> => {
     const res = await safeInvoke<{ result: Record<string, unknown> }>("agent_approve", {
       runId,
+      interactivePermissions,
     });
     return res.result;
+  },
+  agentPermissionRespond: async (
+    runId: string,
+    decision: AgentPermissionChoice
+  ): Promise<Record<string, unknown>> => {
+    const res = await safeInvoke<{ result: Record<string, unknown> }>(
+      "agent_permission_respond",
+      { runId, decision }
+    );
+    return res.result;
+  },
+  pickWorkspaceFolder: async (): Promise<string | null> => {
+    return safeInvoke<string | null>("pick_workspace_folder");
+  },
+  listAuditLog: async (limit = 50): Promise<AuditLogEntry[]> => {
+    const res = await safeInvoke<{ entries?: AuditLogEntry[]; audit?: AuditLogEntry[] }>(
+      "audit_list",
+      { limit }
+    );
+    return res.entries ?? res.audit ?? [];
+  },
+  exportAuditLog: async (
+    format: "json" | "csv" | "markdown" = "json",
+    limit = 200
+  ): Promise<{ format: string; content: string }> => {
+    return safeInvoke<{ format: string; content: string }>("audit_export", { format, limit });
   },
   agentRegenerate: async (runId: string): Promise<AgentRunStatus> => {
     const res = await safeInvoke<{ agent: AgentRunStatus }>("agent_regenerate", { runId });

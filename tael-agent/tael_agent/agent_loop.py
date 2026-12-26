@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Literal, Optional
+import uuid
 
 from tael_core.database import DatabaseManager
 from tael_core.engine import AIEngine
@@ -13,6 +14,19 @@ from tael_core.memory import MemoryManager
 from tael_core.rag import RagPipeline
 from tael_core.security import PermissionDecision
 
+from tael_agent.audit import (
+    AUDIT_AGENT_CANCELLED,
+    AUDIT_PERMISSION_DENIED,
+    AUDIT_PERMISSION_GRANTED,
+    AUDIT_PERMISSION_REQUESTED,
+    AUDIT_PLANNING_STARTED,
+    AUDIT_PLAN_APPROVED,
+    AUDIT_SUMMARY_GENERATED,
+    AUDIT_TOOL_FAILED,
+    AUDIT_TOOL_FINISHED,
+    AUDIT_TOOL_STARTED,
+    record_agent_event,
+)
 from tael_agent.planner import AgentPlan, AgentPlanner, MAX_PLAN_STEPS
 from tael_agent.state import (
     AgentExecutionContext,
@@ -20,6 +34,9 @@ from tael_agent.state import (
     InvalidStateTransitionError,
 )
 from tael_agent.tool_runner import AgentToolRunner, ToolResult
+from tael_agent.workspace import WorkspaceSession
+
+InteractivePermissionChoice = Literal["allow_once", "allow_session", "deny"]
 
 
 @dataclass
@@ -61,13 +78,16 @@ class _ActiveRun:
     plan: AgentPlan
     use_rag: bool
     session_id: Optional[str]
+    workspace_session: Optional[WorkspaceSession] = None
     memories_used: List[str] = field(default_factory=list)
     tool_results: List[ToolResult] = field(default_factory=list)
     prepared_prompt: str = ""
+    interactive_permissions: bool = False
+    once_allowed_step: Optional[int] = None
 
 
 class TaelAgent:
-    """Composes tael_core Engine, Memory, RAG, HardwareMonitor, and PermissionGate."""
+    """Composes tael_core Engine, Memory, RAG, HardwareMonitor, PathGuard, and PermissionGate."""
 
     def __init__(
         self,
@@ -78,11 +98,13 @@ class TaelAgent:
         max_steps: int = MAX_PLAN_STEPS,
         on_state_change: Optional[Callable[[AgentExecutionContext], None]] = None,
         on_step_event: Optional[Callable[[Dict[str, Any]], None]] = None,
+        on_permission_request: Optional[Callable[[Dict[str, Any]], None]] = None,
     ) -> None:
         self.db = db
         self.engine = AIEngine(app_config, hardware_monitor=hardware_monitor)
         self.memory = MemoryManager(db, self.engine.config)
         self.rag = RagPipeline(db, self.engine.config, hardware_monitor=self.engine.hardware_monitor)
+        self._offline_only = bool(self.engine.config.get("app", {}).get("offline_only", True))
         agent_cfg = self.engine.config.get("agent", {})
         configured_steps = int(agent_cfg.get("max_steps", max_steps))
         capped_steps = max(1, min(MAX_PLAN_STEPS, configured_steps))
@@ -95,8 +117,10 @@ class TaelAgent:
         )
         self.tools = AgentToolRunner(db, max_output_bytes=max_output)
         self._runs: Dict[str, _ActiveRun] = {}
+        self._session_permissions: Dict[str, Dict[str, str]] = {}
         self._on_state_change = on_state_change
         self._on_step_event = on_step_event
+        self._on_permission_request = on_permission_request
 
     def _emit_state(self, ctx: AgentExecutionContext) -> None:
         if self._on_state_change is not None:
@@ -105,6 +129,10 @@ class TaelAgent:
     def _emit_step(self, payload: Dict[str, Any]) -> None:
         if self._on_step_event is not None:
             self._on_step_event(payload)
+
+    def _emit_permission_request(self, payload: Dict[str, Any]) -> None:
+        if self._on_permission_request is not None:
+            self._on_permission_request(payload)
 
     def _available_tool_names(self) -> List[str]:
         return [m.name for m in self.tools.list_manifests(enabled_only=True)]
@@ -119,15 +147,30 @@ class TaelAgent:
         llm_plan_fn: Optional[Callable[[str], str]] = None,
     ) -> Dict[str, Any]:
         """Create a structured plan and transition Idle -> Planning -> WaitingApproval."""
-        ctx = AgentExecutionContext(goal=goal.strip(), workspace=workspace)
+        ws_session: Optional[WorkspaceSession] = None
+        if workspace is not None and str(workspace).strip():
+            ws_session = WorkspaceSession.from_path(workspace)
+            normalized_ws = str(ws_session.root)
+        else:
+            normalized_ws = None
+
+        ctx = AgentExecutionContext(goal=goal.strip(), workspace=normalized_ws)
         ctx.state_machine.transition_to(AgentState.PLANNING, "Generating structured plan")
+        record_agent_event(
+            self.db,
+            AUDIT_PLANNING_STARTED,
+            "started",
+            run_id=ctx.run_id,
+            scope=session_id or ctx.run_id,
+            detail=f"goal={ctx.goal[:120]}",
+        )
         self._emit_state(ctx)
 
         try:
             plan = self.planner.create_plan(
                 goal,
                 has_rag_context=use_rag,
-                workspace=workspace,
+                workspace=normalized_ws,
                 available_tools=self._available_tool_names(),
                 llm_plan_fn=llm_plan_fn,
             )
@@ -145,6 +188,7 @@ class TaelAgent:
             plan=plan,
             use_rag=use_rag,
             session_id=session_id,
+            workspace_session=ws_session,
         )
         self._runs[ctx.run_id] = run
         return self.get_run_status(ctx.run_id)
@@ -162,6 +206,13 @@ class TaelAgent:
             raise InvalidStateTransitionError(ctx.state_machine.state, AgentState.PLANNING)
 
         ctx.state_machine.transition_to(AgentState.PLANNING, "Regenerating plan")
+        record_agent_event(
+            self.db,
+            AUDIT_PLANNING_STARTED,
+            "regenerated",
+            run_id=ctx.run_id,
+            scope=run.session_id or ctx.run_id,
+        )
         self._emit_state(ctx)
         run.plan = self.planner.create_plan(
             ctx.goal,
@@ -179,12 +230,22 @@ class TaelAgent:
         run_id: str,
         *,
         prompt_callback: Optional[Callable[[str, str, str], PermissionDecision]] = None,
+        interactive_permissions: bool = False,
     ) -> AgentRunResult:
         """Approve a WaitingApproval plan and execute steps sequentially (1 tool at a time)."""
         run = self._require_run(run_id)
         ctx = run.context
+        run.interactive_permissions = interactive_permissions
         if ctx.state_machine.state == AgentState.WAITING_APPROVAL:
             ctx.state_machine.transition_to(AgentState.RUNNING, "User approved plan")
+            record_agent_event(
+                self.db,
+                AUDIT_PLAN_APPROVED,
+                "allow",
+                run_id=ctx.run_id,
+                scope=run.session_id or ctx.run_id,
+                detail=f"steps={len(run.plan.steps)}",
+            )
             self._emit_state(ctx)
         elif ctx.state_machine.state == AgentState.PAUSED:
             ctx.state_machine.transition_to(AgentState.RUNNING, "Resumed execution")
@@ -192,6 +253,69 @@ class TaelAgent:
         else:
             raise InvalidStateTransitionError(ctx.state_machine.state, AgentState.RUNNING)
 
+        return self._execute_sequential(run, prompt_callback=prompt_callback)
+
+    def resolve_permission(
+        self,
+        run_id: str,
+        decision: InteractivePermissionChoice,
+        *,
+        prompt_callback: Optional[Callable[[str, str, str], PermissionDecision]] = None,
+    ) -> AgentRunResult:
+        """Resume or halt a run paused at WaitingPermission."""
+        run = self._require_run(run_id)
+        ctx = run.context
+        if ctx.state_machine.state != AgentState.WAITING_PERMISSION or not ctx.pending_permission:
+            raise InvalidStateTransitionError(ctx.state_machine.state, AgentState.RUNNING)
+
+        pending = ctx.pending_permission
+        tool_name = str(pending["tool_name"])
+        scope = str(pending.get("scope") or run.session_id or ctx.run_id)
+        step_index = int(pending["step_index"])
+        ctx.pending_permission = None
+
+        if decision == "deny":
+            record_agent_event(
+                self.db,
+                AUDIT_PERMISSION_DENIED,
+                "deny",
+                run_id=ctx.run_id,
+                tool_name=tool_name,
+                scope=scope,
+                detail=f"step={step_index}",
+            )
+            for step in run.plan.steps:
+                if step.step_index == step_index:
+                    step.status = "failed"
+            ctx.error = f"Permission denied by user for '{tool_name}'."
+            ctx.state_machine.transition_to(AgentState.FAILED, ctx.error)
+            self._emit_state(ctx)
+            return AgentRunResult(
+                plan=run.plan,
+                memories_used=run.memories_used,
+                tool_results=run.tool_results,
+                prepared_prompt=run.prepared_prompt,
+                context=ctx,
+                state=AgentState.FAILED,
+                error=ctx.error,
+            )
+
+        if decision == "allow_session":
+            self._session_permissions.setdefault(scope, {})[tool_name] = "allow_session"
+        elif decision == "allow_once":
+            run.once_allowed_step = step_index
+
+        record_agent_event(
+            self.db,
+            AUDIT_PERMISSION_GRANTED,
+            decision,
+            run_id=ctx.run_id,
+            tool_name=tool_name,
+            scope=scope,
+            detail=f"step={step_index}",
+        )
+        ctx.state_machine.transition_to(AgentState.RUNNING, f"Permission granted ({decision})")
+        self._emit_state(ctx)
         return self._execute_sequential(run, prompt_callback=prompt_callback)
 
     def pause_run(self, run_id: str) -> Dict[str, Any]:
@@ -207,7 +331,12 @@ class TaelAgent:
         *,
         prompt_callback: Optional[Callable[[str, str, str], PermissionDecision]] = None,
     ) -> AgentRunResult:
-        return self.approve_plan(run_id, prompt_callback=prompt_callback)
+        run = self._require_run(run_id)
+        return self.approve_plan(
+            run_id,
+            prompt_callback=prompt_callback,
+            interactive_permissions=run.interactive_permissions,
+        )
 
     def cancel_run(self, run_id: str) -> Dict[str, Any]:
         run = self._require_run(run_id)
@@ -215,6 +344,13 @@ class TaelAgent:
         ctx.cancellation_token.cancel()
         if not ctx.state_machine.is_terminal:
             ctx.state_machine.transition_to(AgentState.CANCELLED, "Cancelled by user")
+            record_agent_event(
+                self.db,
+                AUDIT_AGENT_CANCELLED,
+                "cancelled",
+                run_id=ctx.run_id,
+                scope=run.session_id or ctx.run_id,
+            )
             self._emit_state(ctx)
         return self.get_run_status(run_id)
 
@@ -257,10 +393,42 @@ class TaelAgent:
 
         if tool_name:
             manifest = self.tools.get_manifest(tool_name)
+            if manifest and self._offline_only and (
+                manifest.permission == "internet" or manifest.category == "network"
+            ):
+                return f"Network tool '{tool_name}' is blocked while Offline Mode is ON."
             if manifest and manifest.requires_workspace:
-                if not ctx.workspace or not Path(ctx.workspace).exists():
+                if (
+                    run.workspace_session is None
+                    or not ctx.workspace
+                    or not Path(ctx.workspace).is_dir()
+                ):
                     return f"Workspace required for tool '{tool_name}' is missing or invalid."
         return None
+
+    def _needs_interactive_permission(
+        self,
+        run: _ActiveRun,
+        tool_name: str,
+        step_index: int,
+        scope: str,
+    ) -> bool:
+        if run.once_allowed_step == step_index:
+            return False
+        if self._session_permissions.get(scope, {}).get(tool_name) == "allow_session":
+            return False
+        manifest = self.tools.get_manifest(tool_name)
+        if manifest is None:
+            return False
+        perm = self.db.tools_permissions.get_latest_permission(tool_name, scope)
+        if perm is None and scope != "*":
+            perm = self.db.tools_permissions.get_latest_permission(tool_name, "*")
+        if perm is not None and perm["decision"] in ("always_allow", "deny"):
+            return False
+        return manifest.risk_level in ("medium", "high", "critical") or manifest.permission in (
+            "file_write",
+            "file_read",
+        )
 
     def _execute_sequential(
         self,
@@ -269,6 +437,7 @@ class TaelAgent:
         prompt_callback: Optional[Callable[[str, str, str], PermissionDecision]] = None,
     ) -> AgentRunResult:
         ctx = run.context
+        scope = run.session_id or ctx.run_id
         if run.plan.analysis.needs_memory and not run.memories_used:
             run.memories_used = self.memory.retrieve_relevant_memories(ctx.goal)
             ctx.memory_refs = list(run.memories_used)
@@ -294,6 +463,13 @@ class TaelAgent:
                 step.status = "skipped"
                 if not ctx.state_machine.is_terminal:
                     ctx.state_machine.transition_to(AgentState.CANCELLED, "Cancelled before step")
+                    record_agent_event(
+                        self.db,
+                        AUDIT_AGENT_CANCELLED,
+                        "cancelled",
+                        run_id=ctx.run_id,
+                        scope=scope,
+                    )
                     self._emit_state(ctx)
                 break
             if pre_issue == "emergency_ram":
@@ -312,6 +488,15 @@ class TaelAgent:
             if pre_issue is not None:
                 step.status = "failed"
                 ctx.error = pre_issue
+                record_agent_event(
+                    self.db,
+                    AUDIT_PERMISSION_DENIED,
+                    "deny",
+                    run_id=ctx.run_id,
+                    tool_name=step.tool_name,
+                    scope=scope,
+                    detail=pre_issue,
+                )
                 ctx.state_machine.transition_to(AgentState.FAILED, pre_issue)
                 self._emit_state(ctx)
                 return AgentRunResult(
@@ -325,21 +510,97 @@ class TaelAgent:
                 )
 
             ctx.current_step = step.step_index
-            step.status = "running"
-            self._emit_step({"run_id": ctx.run_id, "step": step.to_dict()})
 
             if step.tool_name and self.tools.registry.has_tool(step.tool_name):
+                manifest = self.tools.get_manifest(step.tool_name)
+                if (
+                    run.interactive_permissions
+                    and prompt_callback is None
+                    and self._needs_interactive_permission(run, step.tool_name, step.step_index, scope)
+                ):
+                    req_payload = {
+                        "request_id": str(uuid.uuid4()),
+                        "run_id": ctx.run_id,
+                        "step_index": step.step_index,
+                        "tool_name": step.tool_name,
+                        "permission": manifest.permission if manifest else "file_read",
+                        "risk_level": manifest.risk_level if manifest else "medium",
+                        "scope": scope,
+                        "workspace": ctx.workspace,
+                        "reason": step.description,
+                        "args": dict(step.args),
+                    }
+                    ctx.pending_permission = req_payload
+                    record_agent_event(
+                        self.db,
+                        AUDIT_PERMISSION_REQUESTED,
+                        "pending",
+                        run_id=ctx.run_id,
+                        tool_name=step.tool_name,
+                        scope=scope,
+                        detail=f"step={step.step_index}",
+                    )
+                    ctx.state_machine.transition_to(
+                        AgentState.WAITING_PERMISSION,
+                        f"Awaiting permission for '{step.tool_name}'",
+                    )
+                    self._emit_permission_request(req_payload)
+                    self._emit_state(ctx)
+                    return AgentRunResult(
+                        plan=run.plan,
+                        memories_used=run.memories_used,
+                        tool_results=run.tool_results,
+                        prepared_prompt=run.prepared_prompt,
+                        context=ctx,
+                        state=AgentState.WAITING_PERMISSION,
+                    )
+
+                step.status = "running"
+                self._emit_step({"run_id": ctx.run_id, "step": step.to_dict()})
+                record_agent_event(
+                    self.db,
+                    AUDIT_TOOL_STARTED,
+                    "allow",
+                    run_id=ctx.run_id,
+                    tool_name=step.tool_name,
+                    scope=scope,
+                    detail=f"step={step.step_index}",
+                )
+
+                effective_callback = prompt_callback
+                if (
+                    effective_callback is None
+                    and (
+                        run.once_allowed_step == step.step_index
+                        or self._session_permissions.get(scope, {}).get(step.tool_name)
+                        == "allow_session"
+                    )
+                ):
+                    effective_callback = lambda _t, _s, _r: "allow_once"
+
+                if run.once_allowed_step == step.step_index:
+                    run.once_allowed_step = None
+
                 res = self.tools.run(
                     step.tool_name,
                     step.args or {"query": ctx.goal},
                     scope=run.session_id or "*",
-                    prompt_callback=prompt_callback,
+                    prompt_callback=effective_callback,
                 )
                 run.tool_results.append(res)
                 ctx.tool_outputs.append({"tool_name": res.tool_name, **res.to_envelope().to_dict()})
                 if not res.allowed:
                     step.status = "failed"
                     ctx.error = res.error
+                    record_agent_event(
+                        self.db,
+                        AUDIT_PERMISSION_DENIED,
+                        "deny",
+                        run_id=ctx.run_id,
+                        tool_name=step.tool_name,
+                        scope=scope,
+                        detail=res.error,
+                    )
                     ctx.state_machine.transition_to(AgentState.FAILED, res.error)
                     self._emit_state(ctx)
                     return AgentRunResult(
@@ -354,6 +615,15 @@ class TaelAgent:
                 if res.error:
                     step.status = "failed"
                     ctx.error = res.error
+                    record_agent_event(
+                        self.db,
+                        AUDIT_TOOL_FAILED,
+                        "error",
+                        run_id=ctx.run_id,
+                        tool_name=step.tool_name,
+                        scope=scope,
+                        detail=res.error,
+                    )
                     ctx.state_machine.transition_to(AgentState.FAILED, res.error)
                     self._emit_state(ctx)
                     return AgentRunResult(
@@ -365,6 +635,18 @@ class TaelAgent:
                         state=AgentState.FAILED,
                         error=res.error,
                     )
+                record_agent_event(
+                    self.db,
+                    AUDIT_TOOL_FINISHED,
+                    "allow",
+                    run_id=ctx.run_id,
+                    tool_name=step.tool_name,
+                    scope=scope,
+                    detail=f"duration_ms={res.duration_ms}",
+                )
+            else:
+                step.status = "running"
+                self._emit_step({"run_id": ctx.run_id, "step": step.to_dict()})
 
             step.status = "completed"
             ctx.completed_steps.append(step.step_index)
@@ -382,6 +664,14 @@ class TaelAgent:
             ctx.summary = (
                 f"Completed {len(ctx.completed_steps)}/{len(run.plan.steps)} steps "
                 f"for goal '{ctx.goal}'."
+            )
+            record_agent_event(
+                self.db,
+                AUDIT_SUMMARY_GENERATED,
+                "completed",
+                run_id=ctx.run_id,
+                scope=scope,
+                detail=ctx.summary,
             )
             ctx.state_machine.transition_to(AgentState.COMPLETED, "All steps completed")
             self._emit_state(ctx)
@@ -416,4 +706,4 @@ class TaelAgent:
         return self.approve_plan(started["run_id"], prompt_callback=prompt_callback)
 
 
-__all__ = ["AgentRunResult", "TaelAgent"]
+__all__ = ["AgentRunResult", "InteractivePermissionChoice", "TaelAgent"]

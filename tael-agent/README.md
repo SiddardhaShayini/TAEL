@@ -7,4 +7,6 @@
 - `tael_agent/planner.py`: Structured JSON planner (`2–8` steps) with `PromptAnalyzer` routing and LLM JSON validation/fallback.
 - `tael_agent/registry.py`: Declarative `ToolManifest` registry, `ToolResultEnvelope`, bounded output truncation (`16384` bytes), and v6.1 terminal-execution guardrail.
 - `tael_agent/tool_runner.py`: Sequential `PermissionGate`-enforced `AgentToolRunner`.
-- `tael_agent/agent_loop.py`: Sequential `TaelAgent` execution loop (`start_plan`, `regenerate_plan`, `approve_plan`, `pause_run`, `resume_run`, `cancel_run`, `get_run_status`).
+- `tael_agent/agent_loop.py`: Sequential `TaelAgent` execution loop (`start_plan`, `regenerate_plan`, `approve_plan`, `resolve_permission`, `pause_run`, `resume_run`, `cancel_run`, `get_run_status`).
+- `tael_agent/workspace.py`: `WorkspaceSession` & `PathGuard` root enforcement (v6.1 Milestone 2).
+- `tael_agent/audit.py`: Comprehensive lifecycle `audit_log` recording and JSON/CSV/Markdown export (v6.1 Milestone 2).

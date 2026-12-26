@@ -143,6 +143,7 @@ class AgentExecutionContext:
     rag_refs: List[Dict[str, Any]] = field(default_factory=list)
     cancellation_token: CancellationToken = field(default_factory=CancellationToken)
     state_machine: AgentStateMachine = field(default_factory=AgentStateMachine)
+    pending_permission: Optional[Dict[str, Any]] = None
     summary: str = ""
     error: Optional[str] = None
 
@@ -165,6 +166,7 @@ class AgentExecutionContext:
             "memory_refs": list(self.memory_refs),
             "rag_refs": list(self.rag_refs),
             "cancelled": self.cancellation_token.is_cancelled,
+            "pending_permission": dict(self.pending_permission) if self.pending_permission else None,
             "summary": self.summary,
             "error": self.error,
             "transitions": [

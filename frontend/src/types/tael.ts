@@ -237,3 +237,28 @@ export interface AgentRunStatus {
   tool_results: Array<Record<string, unknown>>;
   prepared_prompt: string;
 }
+
+export type AgentPermissionChoice = "allow_once" | "allow_session" | "deny";
+
+export interface AgentPermissionRequest {
+  request_id: string;
+  run_id: string;
+  step_index: number;
+  tool_name: string;
+  permission: string;
+  risk_level: "low" | "medium" | "high" | "critical";
+  scope: string;
+  workspace?: string | null;
+  reason: string;
+  args: Record<string, unknown>;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  action: string;
+  tool_name?: string | null;
+  scope?: string | null;
+  decision: string;
+  detail?: string | null;
+  created_at: string;
+}

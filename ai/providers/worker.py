@@ -148,6 +148,7 @@ def main() -> int:
         hardware_monitor=hw_monitor,
         on_state_change=lambda ctx: _emit({"type": "agent_state", "context": ctx.to_dict()}),
         on_step_event=lambda payload: _emit({"type": "agent_step", **payload}),
+        on_permission_request=lambda payload: _emit({"type": "agent_permission_request", **payload}),
     )
     agent.tools.register_manifest(
         _tael_agent_mod.ToolManifest(
@@ -581,8 +582,26 @@ def main() -> int:
                     _emit({"type": "ok", "id": req_id, "agent": status})
                 elif cmd == "agent_approve":
                     run_id = str(req.get("run_id") or "").strip()
-                    res = agent.approve_plan(run_id)
+                    interactive = bool(req.get("interactive_permissions", True))
+                    res = agent.approve_plan(run_id, interactive_permissions=interactive)
                     _emit({"type": "ok", "id": req_id, "result": res.to_dict()})
+                elif cmd == "agent_permission_respond":
+                    run_id = str(req.get("run_id") or "").strip()
+                    decision = str(req.get("decision") or "deny").strip()
+                    if decision not in ("allow_once", "allow_session", "deny"):
+                        _emit_error(
+                            req_id,
+                            "TAEL_ERR_INVALID_INPUT",
+                            f"Invalid permission decision: {decision}",
+                        )
+                        continue
+                    res = agent.resolve_permission(run_id, decision)
+                    _emit({"type": "ok", "id": req_id, "result": res.to_dict()})
+                elif cmd == "audit_export":
+                    fmt = str(req.get("format") or "json").strip().lower()
+                    limit = int(req.get("limit") or 200)
+                    content = _tael_agent_mod.export_audit_log(db, fmt=fmt, limit=limit)
+                    _emit({"type": "ok", "id": req_id, "format": fmt, "content": content})
                 elif cmd == "agent_regenerate":
                     run_id = str(req.get("run_id") or "").strip()
                     status = agent.regenerate_plan(run_id)
