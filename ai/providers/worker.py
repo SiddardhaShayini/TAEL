@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import asdict
 import gc
+import importlib
 import json
 from pathlib import Path
 import sys
@@ -39,7 +40,6 @@ _TAEL_AGENT_DIR = PROJECT_ROOT / "tael-agent"
 if _TAEL_AGENT_DIR.is_dir() and str(_TAEL_AGENT_DIR) not in sys.path:
     sys.path.insert(0, str(_TAEL_AGENT_DIR))
 
-from tael_agent import TaelAgent, ToolManifest
 from tael_core.configuration import ConfigError, reset_user_overrides, set_config_key
 from tael_core.database import checkpoint_wal
 from tael_core.models import evaluate_model_compatibility, infer_quantization
@@ -141,7 +141,8 @@ def main() -> int:
     budgeter = ResourceBudgeter(hw_monitor, cfg)
     perm_gate = PermissionGate(db)
     engine = AIEngine(cfg, hardware_monitor=hw_monitor)
-    agent = TaelAgent(
+    _tael_agent_mod = importlib.import_module("tael_agent")
+    agent = _tael_agent_mod.TaelAgent(
         db,
         cfg,
         hardware_monitor=hw_monitor,
@@ -149,7 +150,7 @@ def main() -> int:
         on_step_event=lambda payload: _emit({"type": "agent_step", **payload}),
     )
     agent.tools.register_manifest(
-        ToolManifest(
+        _tael_agent_mod.ToolManifest(
             name="rag_search",
             category="research",
             description="Search local indexed documents via Hybrid RAG.",
