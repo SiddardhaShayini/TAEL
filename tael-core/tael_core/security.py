@@ -5,6 +5,7 @@ from __future__ import annotations
 import tael_core  # noqa: F401
 
 from ai.security import (
+    PathGuard,
     PermissionDecision,
     PermissionDeniedError,
     PermissionGate,
@@ -14,6 +15,7 @@ from ai.security import (
 )
 
 __all__ = [
+    "PathGuard",
     "PermissionDecision",
     "PermissionDeniedError",
     "PermissionGate",

@@ -19,7 +19,21 @@ if tael_core.CORE_API_VERSION != EXPECTED_CORE_API_VERSION:
         f"got {tael_core.CORE_API_VERSION}"
     )
 
-from tael_agent.agent_loop import AgentRunResult, TaelAgent
+from tael_agent.agent_loop import AgentRunResult, InteractivePermissionChoice, TaelAgent
+from tael_agent.audit import (
+    AUDIT_AGENT_CANCELLED,
+    AUDIT_PERMISSION_DENIED,
+    AUDIT_PERMISSION_GRANTED,
+    AUDIT_PERMISSION_REQUESTED,
+    AUDIT_PLANNING_STARTED,
+    AUDIT_PLAN_APPROVED,
+    AUDIT_SUMMARY_GENERATED,
+    AUDIT_TOOL_FAILED,
+    AUDIT_TOOL_FINISHED,
+    AUDIT_TOOL_STARTED,
+    export_audit_log,
+    record_agent_event,
+)
 from tael_agent.planner import (
     AgentPlan,
     AgentPlanner,
@@ -43,9 +57,20 @@ from tael_agent.state import (
     TERMINAL_STATES,
 )
 from tael_agent.tool_runner import AgentToolRunner, ToolResult, ToolSpec
+from tael_agent.workspace import PathGuard, UnsafePathError, WorkspaceSession, validate_workspace_root
 
 __all__ = [
     "ALLOWED_TRANSITIONS",
+    "AUDIT_AGENT_CANCELLED",
+    "AUDIT_PERMISSION_DENIED",
+    "AUDIT_PERMISSION_GRANTED",
+    "AUDIT_PERMISSION_REQUESTED",
+    "AUDIT_PLANNING_STARTED",
+    "AUDIT_PLAN_APPROVED",
+    "AUDIT_SUMMARY_GENERATED",
+    "AUDIT_TOOL_FAILED",
+    "AUDIT_TOOL_FINISHED",
+    "AUDIT_TOOL_STARTED",
     "AgentExecutionContext",
     "AgentPlan",
     "AgentPlanner",
@@ -55,9 +80,11 @@ __all__ = [
     "AgentToolRunner",
     "CancellationToken",
     "EXPECTED_CORE_API_VERSION",
+    "InteractivePermissionChoice",
     "InvalidStateTransitionError",
     "MAX_PLAN_STEPS",
     "MIN_PLAN_STEPS",
+    "PathGuard",
     "PlanStep",
     "TERMINAL_STATES",
     "TaelAgent",
@@ -66,5 +93,10 @@ __all__ = [
     "ToolResult",
     "ToolResultEnvelope",
     "ToolSpec",
+    "UnsafePathError",
+    "WorkspaceSession",
+    "export_audit_log",
     "parse_plan_json",
+    "record_agent_event",
+    "validate_workspace_root",
 ]
