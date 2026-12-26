@@ -10,3 +10,4 @@
 - `tael_agent/agent_loop.py`: Sequential `TaelAgent` execution loop (`start_plan`, `regenerate_plan`, `approve_plan`, `resolve_permission`, `pause_run`, `resume_run`, `cancel_run`, `get_run_status`).
 - `tael_agent/workspace.py`: `WorkspaceSession` & `PathGuard` root enforcement (v6.1 Milestone 2).
 - `tael_agent/audit.py`: Comprehensive lifecycle `audit_log` recording and JSON/CSV/Markdown export (v6.1 Milestone 2).
+- `tael_agent/tools/`: Built-in `PathGuard`-enforced coding tools (`read_file`, `write_file`, `list_dir`, `search_code`, `explain_code`) and Local RAG research tool (`rag_research`) (v6.1 Milestone 3).

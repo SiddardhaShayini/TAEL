@@ -34,6 +34,7 @@ from tael_agent.state import (
     InvalidStateTransitionError,
 )
 from tael_agent.tool_runner import AgentToolRunner, ToolResult
+from tael_agent.tools import register_builtin_v61_tools
 from tael_agent.workspace import WorkspaceSession
 
 InteractivePermissionChoice = Literal["allow_once", "allow_session", "deny"]
@@ -99,6 +100,7 @@ class TaelAgent:
         on_state_change: Optional[Callable[[AgentExecutionContext], None]] = None,
         on_step_event: Optional[Callable[[Dict[str, Any]], None]] = None,
         on_permission_request: Optional[Callable[[Dict[str, Any]], None]] = None,
+        register_builtin_tools: bool = True,
     ) -> None:
         self.db = db
         self.engine = AIEngine(app_config, hardware_monitor=hardware_monitor)
@@ -117,10 +119,26 @@ class TaelAgent:
         )
         self.tools = AgentToolRunner(db, max_output_bytes=max_output)
         self._runs: Dict[str, _ActiveRun] = {}
+        self._current_run: Optional[_ActiveRun] = None
         self._session_permissions: Dict[str, Dict[str, str]] = {}
         self._on_state_change = on_state_change
         self._on_step_event = on_step_event
         self._on_permission_request = on_permission_request
+        if register_builtin_tools:
+            register_builtin_v61_tools(
+                self.tools,
+                get_guard=lambda: (
+                    self._current_run.workspace_session.guard
+                    if self._current_run and self._current_run.workspace_session
+                    else None
+                ),
+                rag_pipeline=self.rag,
+                on_rag_refs=lambda refs: (
+                    self._current_run.context.rag_refs.extend(refs)
+                    if self._current_run is not None
+                    else None
+                ),
+            )
 
     def _emit_state(self, ctx: AgentExecutionContext) -> None:
         if self._on_state_change is not None:
@@ -581,12 +599,16 @@ class TaelAgent:
                 if run.once_allowed_step == step.step_index:
                     run.once_allowed_step = None
 
-                res = self.tools.run(
-                    step.tool_name,
-                    step.args or {"query": ctx.goal},
-                    scope=run.session_id or "*",
-                    prompt_callback=effective_callback,
-                )
+                self._current_run = run
+                try:
+                    res = self.tools.run(
+                        step.tool_name,
+                        step.args or {"query": ctx.goal},
+                        scope=run.session_id or "*",
+                        prompt_callback=effective_callback,
+                    )
+                finally:
+                    self._current_run = None
                 run.tool_results.append(res)
                 ctx.tool_outputs.append({"tool_name": res.tool_name, **res.to_envelope().to_dict()})
                 if not res.allowed:
