@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Activity, AlertTriangle, X } from "lucide-react";
-import { AgentPreviewView } from "@/components/AgentPreviewView";
+import { AgentView } from "@/components/AgentView";
 import { ChatView } from "@/components/ChatView";
 import { DocumentsView } from "@/components/DocumentsView";
 import { FirstRunWizard } from "@/components/FirstRunWizard";
@@ -643,7 +643,7 @@ export default function App() {
             />
           )}
 
-          {activeTab === "agent" && <AgentPreviewView />}
+          {activeTab === "agent" && <AgentView />}
 
           {activeTab === "settings" && (
             <SettingsView

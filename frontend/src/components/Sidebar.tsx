@@ -40,7 +40,7 @@ const NAV_ITEMS: Array<{
   { id: "documents", label: "Documents", icon: FileText },
   { id: "memory", label: "Memory", icon: Brain },
   { id: "models", label: "Models", icon: Cpu },
-  { id: "agent", label: "Agent", icon: Bot, badge: "Soon" },
+  { id: "agent", label: "Agent", icon: Bot },
   { id: "settings", label: "Settings", icon: Settings },
 ];
 
