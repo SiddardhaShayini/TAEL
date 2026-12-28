@@ -172,6 +172,21 @@ fn spawn_worker(
                         let _ = app.emit("hardware://warning", &msg);
                     }
                 }
+                "agent_state" => {
+                    if let Some(app) = &app_handle {
+                        let _ = app.emit("agent://state", &msg);
+                    }
+                }
+                "agent_step" => {
+                    if let Some(app) = &app_handle {
+                        let _ = app.emit("agent://step", &msg);
+                    }
+                }
+                "agent_permission_request" => {
+                    if let Some(app) = &app_handle {
+                        let _ = app.emit("agent://permission_request", &msg);
+                    }
+                }
                 "error" => {
                     let req_id = msg.get("id").and_then(|v| v.as_str()).map(str::to_string);
                     let mut routed = false;

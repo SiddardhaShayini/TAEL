@@ -2,6 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AgentPermissionChoice,
+  AgentPermissionRequest,
+  AgentPlanStep,
   AgentRunStatus,
   AuditLogEntry,
   ChatMessage,
@@ -369,4 +371,12 @@ export const taelIpc = {
     listen<{ snapshot: HardwareSnapshot }>("hardware://telemetry", (e) => cb(e.payload.snapshot)),
   onWorkerCrashed: (cb: () => void): Promise<UnlistenFn> =>
     listen("worker://crashed", () => cb()),
+  onAgentState: (cb: (payload: { context: Record<string, unknown> }) => void): Promise<UnlistenFn> =>
+    listen<{ context: Record<string, unknown> }>("agent://state", (e) => cb(e.payload)),
+  onAgentStep: (
+    cb: (payload: { run_id: string; step: AgentPlanStep }) => void
+  ): Promise<UnlistenFn> =>
+    listen<{ run_id: string; step: AgentPlanStep }>("agent://step", (e) => cb(e.payload)),
+  onAgentPermissionRequest: (cb: (payload: AgentPermissionRequest) => void): Promise<UnlistenFn> =>
+    listen<AgentPermissionRequest>("agent://permission_request", (e) => cb(e.payload)),
 };
