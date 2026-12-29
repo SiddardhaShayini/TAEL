@@ -3168,7 +3168,7 @@ dependencies = [
 
 [[package]]
 name = "tael-backend"
-version = "6.0.0"
+version = "6.1.0"
 dependencies = [
  "rfd",
  "rusqlite",

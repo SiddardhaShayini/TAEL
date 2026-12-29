@@ -6,7 +6,13 @@ use std::sync::Mutex;
 use rusqlite::{ffi::sqlite3_auto_extension, Connection, Result as SqliteResult};
 use sqlite_vec::sqlite3_vec_init;
 
-const INITIAL_MIGRATION_SQL: &str = include_str!("../../../database/migrations/001_initial.sql");
+const MIGRATIONS: &[(i64, &str)] = &[
+    (1, include_str!("../../../database/migrations/001_initial.sql")),
+    (2, include_str!("../../../database/migrations/002_memory_vectors.sql")),
+    (3, include_str!("../../../database/migrations/003_fts5_and_citations.sql")),
+    (4, include_str!("../../../database/migrations/004_audit_log.sql")),
+    (5, include_str!("../../../database/migrations/005_update_history.sql")),
+];
 
 /// Managed Tauri state holding the single SQLite connection.
 pub struct DatabaseState {
@@ -54,10 +60,32 @@ pub fn init_database(db_path: &Path) -> SqliteResult<Connection> {
          PRAGMA busy_timeout = 5000;",
     )?;
 
-    let user_version: i64 = conn.query_row("PRAGMA user_version;", [], |row| row.get(0))?;
-    if user_version < 1 {
-        conn.execute_batch(INITIAL_MIGRATION_SQL)?;
-        conn.execute_batch("PRAGMA user_version = 1;")?;
+    let mut user_version: i64 = conn.query_row("PRAGMA user_version;", [], |row| row.get(0))?;
+    let latest_version = MIGRATIONS.last().map(|(v, _)| *v).unwrap_or(0);
+    if user_version < latest_version && db_path.is_file() {
+        let bak_path = db_path.with_extension("db.bak");
+        let _ = std::fs::copy(db_path, &bak_path);
+    }
+
+    for &(version, sql) in MIGRATIONS {
+        if user_version >= version {
+            continue;
+        }
+        conn.execute_batch("BEGIN IMMEDIATE;")?;
+        if let Err(err) = conn.execute_batch(sql) {
+            let _ = conn.execute_batch("ROLLBACK;");
+            return Err(err);
+        }
+        conn.execute_batch(&format!("PRAGMA user_version = {version}; COMMIT;"))?;
+        user_version = version;
+    }
+
+    // Verify referential integrity after migrations.
+    let mut fk_stmt = conn.prepare("PRAGMA foreign_key_check;")?;
+    let has_fk_violation = fk_stmt.exists([])?;
+    drop(fk_stmt);
+    if has_fk_violation {
+        return Err(rusqlite::Error::InvalidQuery);
     }
 
     Ok(conn)
@@ -87,20 +115,21 @@ mod tests {
         let version: i64 = conn
             .query_row("PRAGMA user_version;", [], |r| r.get(0))
             .expect("query user_version");
-        assert_eq!(version, 1);
+        assert_eq!(version, 5);
 
         let count: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM sqlite_master WHERE type IN ('table', 'view') AND name IN (
                     'users','settings','chat_sessions','messages','memories',
                     'documents','document_chunks','embeddings','tools',
-                    'permissions','models','prompt_history','statistics'
+                    'permissions','models','prompt_history','statistics',
+                    'audit_log','update_history'
                 );",
                 [],
                 |r| r.get(0),
             )
             .expect("count tables");
-        assert_eq!(count, 13);
+        assert_eq!(count, 15);
 
         let state = DatabaseState {
             conn: Mutex::new(Some(conn)),

@@ -173,6 +173,12 @@ export const taelIpc = {
   pickGgufFile: async (): Promise<string | null> => {
     return safeInvoke<string | null>("pick_gguf_file");
   },
+  getModelsDir: async (): Promise<string> => {
+    return safeInvoke<string>("get_models_dir");
+  },
+  openModelsFolder: async (): Promise<string> => {
+    return safeInvoke<string>("open_models_folder");
+  },
 
   // Memory
   getMemorySettings: async (): Promise<MemorySettings> => {

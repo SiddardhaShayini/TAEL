@@ -16,6 +16,8 @@ use std::sync::{
 use std::time::Duration;
 
 #[cfg(target_os = "windows")]
+use std::os::windows::io::AsRawHandle;
+#[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
 
 use serde_json::{json, Value};
@@ -24,12 +26,115 @@ use tauri::{AppHandle, Emitter, Manager};
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+#[cfg(target_os = "windows")]
+mod win_job {
+    use std::ffi::c_void;
+    use std::mem::size_of;
+    use std::ptr::null_mut;
+
+    type Handle = *mut c_void;
+    const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS: u32 = 9;
+    const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x0000_2000;
+
+    #[repr(C)]
+    struct JobObjectBasicLimitInformation {
+        per_process_user_time_limit: i64,
+        per_job_user_time_limit: i64,
+        limit_flags: u32,
+        minimum_working_set_size: usize,
+        maximum_working_set_size: usize,
+        active_process_limit: u32,
+        affinity: usize,
+        priority_class: u32,
+        scheduling_class: u32,
+    }
+
+    #[repr(C)]
+    struct IoCounters {
+        read_operation_count: u64,
+        write_operation_count: u64,
+        other_operation_count: u64,
+        read_transfer_count: u64,
+        write_transfer_count: u64,
+        other_transfer_count: u64,
+    }
+
+    #[repr(C)]
+    struct JobObjectExtendedLimitInformation {
+        basic_limit_information: JobObjectBasicLimitInformation,
+        io_info: IoCounters,
+        process_memory_limit: usize,
+        job_memory_limit: usize,
+        peak_process_memory_used: usize,
+        peak_job_memory_used: usize,
+    }
+
+    extern "system" {
+        fn CreateJobObjectW(lp_job_attributes: *mut c_void, lp_name: *const u16) -> Handle;
+        fn SetInformationJobObject(
+            h_job: Handle,
+            job_object_information_class: u32,
+            lp_job_object_information: *const c_void,
+            cb_job_object_information_length: u32,
+        ) -> i32;
+        fn AssignProcessToJobObject(h_job: Handle, h_process: Handle) -> i32;
+        fn CloseHandle(h_object: Handle) -> i32;
+    }
+
+    pub struct JobObject(Handle);
+
+    // SAFETY: Windows Job Object handles are kernel handles safe to send across threads.
+    unsafe impl Send for JobObject {}
+    unsafe impl Sync for JobObject {}
+
+    impl JobObject {
+        pub fn new_kill_on_close() -> Result<Self, String> {
+            unsafe {
+                let handle = CreateJobObjectW(null_mut(), null_mut());
+                if handle.is_null() {
+                    return Err("CreateJobObjectW returned null".to_string());
+                }
+                let mut info: JobObjectExtendedLimitInformation = std::mem::zeroed();
+                info.basic_limit_information.limit_flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                let ok = SetInformationJobObject(
+                    handle,
+                    JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS,
+                    (&info as *const JobObjectExtendedLimitInformation).cast(),
+                    size_of::<JobObjectExtendedLimitInformation>() as u32,
+                );
+                if ok == 0 {
+                    CloseHandle(handle);
+                    return Err("SetInformationJobObject(KILL_ON_JOB_CLOSE) failed".to_string());
+                }
+                Ok(Self(handle))
+            }
+        }
+
+        pub fn assign_process(&self, process_handle: Handle) -> bool {
+            unsafe { AssignProcessToJobObject(self.0, process_handle) != 0 }
+        }
+    }
+
+    impl Drop for JobObject {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe {
+                    CloseHandle(self.0);
+                }
+                self.0 = null_mut();
+            }
+        }
+    }
+}
+
 type PendingMap = Arc<Mutex<HashMap<String, Sender<Value>>>>;
 
 struct WorkerHandle {
     child: Child,
     stdin: ChildStdin,
     pending: PendingMap,
+    #[cfg(target_os = "windows")]
+    _job: Option<win_job::JobObject>,
 }
 
 impl Drop for WorkerHandle {
@@ -63,36 +168,63 @@ impl Default for ModelRuntimeState {
     }
 }
 
+fn strip_verbatim_prefix(p: PathBuf) -> PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        let s = p.to_string_lossy();
+        if let Some(stripped) = s.strip_prefix(r"\\?\") {
+            return PathBuf::from(stripped);
+        }
+    }
+    p
+}
+
+fn has_worker_package(dir: &std::path::Path) -> bool {
+    dir.join("ai").join("providers").join("worker.py").is_file()
+}
+
+fn is_source_repo(dir: &std::path::Path) -> bool {
+    has_worker_package(dir)
+        && (dir.join("backend").join("Cargo.toml").is_file() || dir.join(".git").exists())
+}
+
 /// Resolve project root when running from source repository.
 pub fn resolve_project_root() -> PathBuf {
-    if PathBuf::from("ai").is_dir() {
-        return std::fs::canonicalize(".").unwrap_or_else(|_| PathBuf::from("."));
+    if has_worker_package(std::path::Path::new(".")) {
+        return strip_verbatim_prefix(
+            std::fs::canonicalize(".").unwrap_or_else(|_| PathBuf::from(".")),
+        );
     }
-    if PathBuf::from("../ai").is_dir() {
-        return std::fs::canonicalize("..").unwrap_or_else(|_| PathBuf::from(".."));
+    if has_worker_package(std::path::Path::new("..")) {
+        return strip_verbatim_prefix(
+            std::fs::canonicalize("..").unwrap_or_else(|_| PathBuf::from("..")),
+        );
     }
     std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        .map(strip_verbatim_prefix)
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
 /// Configure code_root (bundled resources or dev repo) and writable data_root.
 pub fn configure_roots(state: &ModelRuntimeState, app: &AppHandle) -> (PathBuf, PathBuf) {
     let mut code_root = resolve_project_root();
-    if !code_root.join("ai").is_dir() {
+    if !has_worker_package(&code_root) {
         if let Ok(res_dir) = app.path().resource_dir() {
-            if res_dir.join("ai").is_dir() {
-                code_root = res_dir;
+            let clean = strip_verbatim_prefix(res_dir);
+            if has_worker_package(&clean) {
+                code_root = clean;
             }
         }
     }
 
-    let data_root = if PathBuf::from("ai").is_dir() || PathBuf::from("../ai").is_dir() {
+    let data_root = if cfg!(debug_assertions) && is_source_repo(&code_root) {
         code_root.clone()
     } else {
         app.path()
             .app_local_data_dir()
+            .map(strip_verbatim_prefix)
             .unwrap_or_else(|_| code_root.clone())
     };
 
@@ -106,12 +238,41 @@ pub fn configure_roots(state: &ModelRuntimeState, app: &AppHandle) -> (PathBuf, 
     (code_root, data_root)
 }
 
+fn resolve_python_executable(code_root: &std::path::Path, data_root: &std::path::Path) -> PathBuf {
+    if let Ok(custom) = std::env::var("TAEL_PYTHON") {
+        let p = PathBuf::from(custom.trim());
+        if p.is_file() {
+            return p;
+        }
+    }
+    for base in [code_root, data_root] {
+        #[cfg(target_os = "windows")]
+        let bundled_py = base.join("python-runtime").join("python.exe");
+        #[cfg(not(target_os = "windows"))]
+        let bundled_py = base.join("python-runtime").join("bin").join("python3");
+        if bundled_py.is_file() {
+            return bundled_py;
+        }
+    }
+    for base in [code_root, data_root] {
+        #[cfg(target_os = "windows")]
+        let venv_py = base.join(".venv").join("Scripts").join("python.exe");
+        #[cfg(not(target_os = "windows"))]
+        let venv_py = base.join(".venv").join("bin").join("python");
+        if venv_py.is_file() {
+            return venv_py;
+        }
+    }
+    PathBuf::from("python")
+}
+
 fn spawn_worker(
     app_handle: Option<AppHandle>,
     code_root: &PathBuf,
     data_root: &PathBuf,
 ) -> Result<WorkerHandle, String> {
-    let mut cmd = Command::new("python");
+    let python_exe = resolve_python_executable(code_root, data_root);
+    let mut cmd = Command::new(&python_exe);
     cmd.args(["-u", "-m", "ai.providers.worker"])
         .current_dir(code_root)
         .env("PYTHONPATH", code_root)
@@ -120,14 +281,23 @@ fn spawn_worker(
         .env("PYTHONIOENCODING", "utf-8")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stderr(Stdio::piped());
 
     #[cfg(target_os = "windows")]
     cmd.creation_flags(CREATE_NO_WINDOW);
 
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("Failed to start Python/llama.cpp worker: {e}"))?;
+        .map_err(|e| format!("Failed to start Python/llama.cpp worker ({}): {e}", python_exe.display()))?;
+
+    #[cfg(target_os = "windows")]
+    let job_obj = match win_job::JobObject::new_kill_on_close() {
+        Ok(job) => {
+            let _ = job.assign_process(child.as_raw_handle().cast());
+            Some(job)
+        }
+        Err(_) => None,
+    };
 
     let stdin = child
         .stdin
@@ -137,6 +307,35 @@ fn spawn_worker(
         .stdout
         .take()
         .ok_or_else(|| "Worker stdout unavailable".to_string())?;
+    let stderr = child.stderr.take();
+
+    let stderr_tail: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    if let Some(err_stream) = stderr {
+        let tail_ref = Arc::clone(&stderr_tail);
+        let log_path = data_root.join("logs").join("worker_stderr.log");
+        std::thread::spawn(move || {
+            let mut log_file = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(log_path)
+                .ok();
+            let reader = BufReader::new(err_stream);
+            for line_res in reader.lines() {
+                let Ok(line) = line_res else {
+                    break;
+                };
+                if let Some(f) = log_file.as_mut() {
+                    let _ = writeln!(f, "{line}");
+                }
+                if let Ok(mut buf) = tail_ref.lock() {
+                    if buf.len() >= 10 {
+                        buf.remove(0);
+                    }
+                    buf.push(line);
+                }
+            }
+        });
+    }
 
     let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
     let pending_reader = Arc::clone(&pending);
@@ -217,15 +416,26 @@ fn spawn_worker(
             }
         }
         // Drain any in-flight synchronous callers immediately on unexpected worker EOF.
+        let tail_detail = stderr_tail
+            .lock()
+            .ok()
+            .and_then(|buf| {
+                let joined = buf.join(" | ");
+                if joined.trim().is_empty() { None } else { Some(joined) }
+            });
+        let err_msg = match &tail_detail {
+            Some(detail) => format!("Python AI worker exited unexpectedly: {detail}"),
+            None => "Python AI worker exited unexpectedly.".to_string(),
+        };
         let mut drained = false;
         if let Ok(mut map) = pending_reader.lock() {
             for (_, tx) in map.drain() {
                 let _ = tx.send(json!({
                     "type": "error",
-                    "error": "Python AI worker exited unexpectedly.",
+                    "error": err_msg,
                     "error_envelope": {
                         "code": "TAEL_ERR_IPC_TIMEOUT",
-                        "message": "The local AI worker exited unexpectedly.",
+                        "message": err_msg,
                         "recoverable": true,
                         "user_action": "Retry your request; TAEL will respawn the worker automatically."
                     }
@@ -244,6 +454,8 @@ fn spawn_worker(
         child,
         stdin,
         pending,
+        #[cfg(target_os = "windows")]
+        _job: job_obj,
     })
 }
 

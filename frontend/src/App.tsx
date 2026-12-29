@@ -422,6 +422,7 @@ export default function App() {
     try {
       const h = await taelIpc.loadModel(filePath);
       setModelHealth(h);
+      void taelIpc.listModels().then(setModels);
     } catch (err) {
       setAppError(err instanceof Error ? err.message : String(err));
     } finally {

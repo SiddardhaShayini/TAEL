@@ -58,9 +58,14 @@ class LlamaCppProvider(IModelProvider):
             ) from exc
 
         model_cfg = config.get("model", config)
+        caps = config.get("hardware_caps") or {}
         n_ctx = int(model_cfg.get("context_length", 4096))
         n_threads = min(int(model_cfg.get("threads", 4)), 4)
         n_batch = int(model_cfg.get("batch_size", 256))
+        if caps:
+            n_ctx = min(n_ctx, int(caps.get("max_context_length", n_ctx)))
+            n_threads = min(n_threads, int(caps.get("max_threads", n_threads)))
+            n_batch = min(n_batch, int(caps.get("max_batch_size", n_batch)))
 
         t0 = time.perf_counter()
         with self._lock:

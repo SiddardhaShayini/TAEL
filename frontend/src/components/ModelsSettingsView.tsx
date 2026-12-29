@@ -1,7 +1,7 @@
-import { useState } from "react";
-import { Activity, Cpu, FolderOpen, Info, RefreshCw } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Activity, Cpu, FolderOpen, FolderUp, Info, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { taelIpc } from "@/lib/ipc";
+import { isTauriRuntime, taelIpc } from "@/lib/ipc";
 import type {
   HardwareSnapshot,
   LocalModelInfo,
@@ -44,6 +44,15 @@ export function ModelsView({
   onUnloadModel,
 }: ModelsViewProps) {
   const [inspected, setInspected] = useState<Record<string, ModelInspectResult>>({});
+  const [modelsDir, setModelsDir] = useState<string>("");
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    void taelIpc
+      .getModelsDir()
+      .then(setModelsDir)
+      .catch(() => {});
+  }, []);
 
   const inspectOne = async (id: string, filePath: string) => {
     const res = await taelIpc.inspectModelWithCompatibility(filePath);
@@ -63,9 +72,11 @@ export function ModelsView({
           <div>
             <h2 className="text-lg font-semibold">Local GGUF Models</h2>
             <p className="text-xs text-muted-foreground">
-              Place any quantized `.gguf` model in `ai/models/` (Ministral, Qwen, Gemma, Phi,
-              SmolLM). Switching models automatically unloads the active model first to protect 8 GB
-              RAM.
+              Browse any quantized `.gguf` file from any folder, or place models in{" "}
+              <code className="rounded bg-secondary px-1 py-0.5 text-[11px]">
+                {modelsDir || "ai/models/"}
+              </code>
+              . Switching models automatically unloads the active model first to protect 8 GB RAM.
             </p>
           </div>
           <div className="flex shrink-0 gap-2">
@@ -81,6 +92,16 @@ export function ModelsView({
                 Inspect All
               </Button>
             )}
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() => void taelIpc.openModelsFolder()}
+              title="Open the TAEL models folder in Explorer"
+            >
+              <FolderUp className="h-3.5 w-3.5" />
+              Open Folder
+            </Button>
             <Button
               size="sm"
               variant="outline"
@@ -140,10 +161,21 @@ export function ModelsView({
 
         <div className="divide-y divide-border rounded-md border border-border">
           {models.length === 0 ? (
-            <p className="p-4 text-xs text-muted-foreground">No `.gguf` files found in `ai/models/`.</p>
+            <p className="p-4 text-xs text-muted-foreground">
+              No `.gguf` files found yet. Click <strong>Browse GGUF...</strong> to load a model from
+              any folder, or drop `.gguf` files into{" "}
+              <code className="rounded bg-secondary px-1 py-0.5 text-[11px]">
+                {modelsDir || "ai/models/"}
+              </code>
+              .
+            </p>
           ) : (
             models.map((m) => {
-              const isCurrent = modelHealth.loaded && modelHealth.model_name === `${m.name}.gguf`;
+              const normLoadedPath = (modelHealth.model_path || "").replace(/\\/g, "/").toLowerCase();
+              const normItemPath = m.file_path.replace(/\\/g, "/").toLowerCase();
+              const isCurrent =
+                modelHealth.loaded &&
+                (normLoadedPath === normItemPath || modelHealth.model_name === `${m.name}.gguf`);
               const info = inspected[m.id];
               const compat = info?.compatibility;
               const badge = compat ? COMPAT_BADGE[compat.status] : null;

@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 import sys
 import threading
+import time
 from typing import Any, Dict
 
 from ai.diagnostics import export_diagnostics_bundle
@@ -54,6 +55,7 @@ _TOML_BOOL_KEYS = {
     "ai.prompt_enhancement_enabled": "prompt_enhancement.enabled",
     "app.offline_only": "app.offline_only",
     "window.start_maximized": "window.start_maximized",
+    "appearance.sidebar_collapsed": "appearance.sidebar_collapsed",
 }
 _TOML_INT_KEYS = {
     "model.max_tokens": "model.max_tokens",
@@ -66,6 +68,10 @@ _TOML_FLOAT_KEYS = {
 }
 _TOML_STR_KEYS = {
     "app.language": "app.language",
+    "appearance.theme": "appearance.theme",
+    "appearance.font_size": "appearance.font_size",
+    "appearance.font_family": "appearance.font_family",
+    "appearance.density": "appearance.density",
 }
 
 
@@ -107,8 +113,25 @@ def _emit_error(
     _emit(payload)
 
 
+def _install_offline_socket_guard() -> None:
+    """Block outbound non-loopback sockets in Python when offline_only is active."""
+    import socket
+
+    _orig_connect = socket.socket.connect
+
+    def _guarded_connect(self: socket.socket, address: Any) -> Any:
+        host = address[0] if isinstance(address, tuple) and address else None
+        if host not in (None, "127.0.0.1", "::1", "localhost", ""):
+            raise PermissionError(f"Outbound network connection to {host!r} blocked by TAEL offline_only mode.")
+        return _orig_connect(self, address)
+
+    socket.socket.connect = _guarded_connect  # type: ignore[method-assign]
+
+
 def main() -> int:
     cfg = load_config()
+    if bool(cfg.get("app", {}).get("offline_only", True)):
+        _install_offline_socket_guard()
     setup_logging(cfg)
     provider = LlamaCppProvider()
     db_rel = cfg["paths"]["database"]
@@ -122,11 +145,15 @@ def main() -> int:
     def _on_hw_emergency(snapshot: HardwareSnapshot, policy: DegradationPolicy) -> None:
         provider.cancel()
         rag_pipeline.unload_embedder()
+        if provider.health().get("loaded"):
+            provider.unload()
+        gc.collect()
         _emit(
             {
                 "type": "hardware_warning",
                 "tier": policy.tier,
                 "message": policy.warning_message,
+                "model_unloaded": True,
                 "snapshot": snapshot.to_dict(),
             }
         )
@@ -160,10 +187,15 @@ def main() -> int:
             requires_workspace=False,
             destructive=False,
         ),
-        handler=lambda args: rag_pipeline.search(str(args.get("query", "")), top_k=4),
+        handler=lambda args: rag_pipeline.retrieve(str(args.get("query", "")), top_k=4),
     )
     drafts: Dict[str, EnhancedPromptDraft] = {}
     gen_thread: threading.Thread | None = None
+    active_stream_id: str | None = None
+    stream_lock = threading.Lock()
+    model_op_lock = threading.Lock()
+    agent_thread: threading.Thread | None = None
+    rag_thread: threading.Thread | None = None
     hw_monitor.start()
 
     def _record_stats(stats: Dict[str, Any], params_dict: Dict[str, Any]) -> None:
@@ -180,14 +212,26 @@ def main() -> int:
             pass
 
     def _run_stream(req_id: str, final_prompt: str, params: GenerationConfig, params_dict: Dict[str, Any]) -> None:
+        nonlocal active_stream_id
         sid = params_dict.get("session_id")
         try:
             for token in provider.iter_tokens(final_prompt, params):
+                with stream_lock:
+                    if active_stream_id != req_id:
+                        return
                 _emit({"type": "token", "id": req_id, "session_id": sid, "token": token})
+            with stream_lock:
+                if active_stream_id != req_id:
+                    return
+                active_stream_id = None
             stats = provider.statistics()
             _record_stats(stats, params_dict)
             _emit({"type": "done", "id": req_id, "session_id": sid, "statistics": stats})
         except Exception as exc:
+            with stream_lock:
+                if active_stream_id != req_id:
+                    return
+                active_stream_id = None
             _emit({"type": "error", "id": req_id, "session_id": sid, "error": str(exc)})
 
     try:
@@ -213,21 +257,38 @@ def main() -> int:
                             candidate = DATA_ROOT / candidate
                         elif (PROJECT_ROOT / candidate).is_file():
                             candidate = PROJECT_ROOT / candidate
-                    if provider.health().get("loaded"):
-                        provider.unload()
-                        gc.collect()
-                    budget = budgeter.check_model_load(candidate)
-                    if not budget.allowed:
-                        _emit_error(req_id, budget.error_code or "TAEL_ERR_RAM_PRESSURE", budget.message)
-                        continue
-                    provider.load(str(candidate), cfg)
+                    with model_op_lock:
+                        if gen_thread is not None and gen_thread.is_alive():
+                            provider.cancel()
+                            gen_thread.join(timeout=1.5)
+                        if provider.health().get("loaded"):
+                            provider.unload()
+                            gc.collect()
+                            # Allow OS/allocator brief settle time for RSS recovery on 8 GB systems.
+                            for _ in range(5):
+                                time.sleep(0.1)
+                                snap, _ = hw_monitor.sample_once()
+                                if snap.available_ram_mb > 0:
+                                    break
+                        budget = budgeter.check_model_load(candidate)
+                        if not budget.allowed:
+                            _emit_error(req_id, budget.error_code or "TAEL_ERR_RAM_PRESSURE", budget.message)
+                            continue
+                        caps = hw_monitor.current_policy().to_hardware_caps()
+                        load_cfg = dict(cfg)
+                        load_cfg["hardware_caps"] = caps
+                        try:
+                            provider.load(str(candidate), load_cfg)
+                        except Exception:
+                            provider.unload()
+                            raise
                     try:
                         db.models.register(
                             model_id=candidate.stem.lower().replace(" ", "-"),
                             name=candidate.stem,
                             file_path=str(candidate),
                             quantization=infer_quantization(candidate.name),
-                            context_length=int(cfg["model"].get("context_length", 4096)),
+                            context_length=int(provider.health().get("context_length") or cfg["model"].get("context_length", 4096)),
                             is_default=False,
                         )
                     except Exception:
@@ -409,6 +470,9 @@ def main() -> int:
                     )
                     _emit({"type": "ok", "id": req_id, "settings": db.settings.list_all(), "memory_settings": updated_mem.to_dict(), "config": cfg})
                 elif cmd == "rag_ingest":
+                    if rag_thread is not None and rag_thread.is_alive():
+                        _emit_error(req_id, "TAEL_ERR_RAG_PAUSED", "A document ingestion is already in progress.")
+                        continue
                     try:
                         ingest_path = validate_safe_local_path(str(req.get("file_path", "")))
                         perm_gate.require("document_ingest", scope=str(ingest_path))
@@ -419,8 +483,20 @@ def main() -> int:
                     if not budget.allowed:
                         _emit_error(req_id, budget.error_code or "TAEL_ERR_RAG_PAUSED", budget.message)
                         continue
-                    res = rag_pipeline.ingest_file(ingest_path)
-                    _emit({"type": "ok", "id": req_id, "document": asdict(res)})
+
+                    def _run_rag_ingest(r_id: Any, target_path: Path) -> None:
+                        try:
+                            res = rag_pipeline.ingest_file(target_path)
+                            _emit({"type": "ok", "id": r_id, "document": asdict(res)})
+                        except Exception as exc:
+                            _emit_error(r_id, "TAEL_ERR_RAG_PAUSED", str(exc))
+
+                    rag_thread = threading.Thread(
+                        target=_run_rag_ingest,
+                        args=(req_id, ingest_path),
+                        daemon=True,
+                    )
+                    rag_thread.start()
                 elif cmd == "rag_search":
                     hits = rag_pipeline.retrieve(
                         str(req.get("query", "")),
@@ -455,7 +531,13 @@ def main() -> int:
                         _emit_error(req_id, "TAEL_ERR_INVALID_INPUT", "Explicit confirm=true is required to wipe all data.")
                         continue
                     memory_mgr.close_session_cleanup()
-                    for tbl in (
+                    existing_tables = {
+                        row[0]
+                        for row in db.conn.execute(  # type: ignore[union-attr]
+                            "SELECT name FROM sqlite_master WHERE type='table'"
+                        ).fetchall()
+                    }
+                    wipe_manifest = (
                         "embeddings",
                         "memory_embeddings",
                         "document_chunks",
@@ -465,10 +547,17 @@ def main() -> int:
                         "memories",
                         "prompt_history",
                         "statistics",
-                    ):
-                        db.conn.execute(f"DELETE FROM {tbl}")  # type: ignore[union-attr]
-                    db.conn.commit()  # type: ignore[union-attr]
-                    db.audit_log.record("wipe_all_data", "allow_once", tool_name="wipe_all_data", detail="User confirmed full local data wipe")
+                    )
+                    with db.conn:  # type: ignore[union-attr]
+                        for tbl in wipe_manifest:
+                            if tbl in existing_tables:
+                                db.conn.execute(f"DELETE FROM {tbl}")  # type: ignore[union-attr]
+                    db.audit_log.record(
+                        "wipe_all_data",
+                        "allow_once",
+                        tool_name="wipe_all_data",
+                        detail="User confirmed full local data wipe (audit_log retained)",
+                    )
                     _emit({"type": "ok", "id": req_id, "wiped": True})
                 elif cmd == "audit_list":
                     _emit({"type": "ok", "id": req_id, "entries": db.audit_log.list_recent(limit=int(req.get("limit", 30)))})
@@ -531,6 +620,8 @@ def main() -> int:
                         _emit({"type": "error", "id": req_id, "error": str(exc)})
                         continue
 
+                    with stream_lock:
+                        active_stream_id = str(req_id)
                     gen_thread = threading.Thread(
                         target=_run_stream,
                         args=(str(req_id), final_prompt, params, params_dict),
@@ -538,6 +629,8 @@ def main() -> int:
                     )
                     gen_thread.start()
                 elif cmd == "cancel":
+                    with stream_lock:
+                        active_stream_id = None
                     provider.cancel()
                     active = gen_thread is not None and gen_thread.is_alive()
                     _emit({"type": "ok", "id": req_id, "cancelled": True, "active": active})
@@ -581,11 +674,29 @@ def main() -> int:
                     )
                     _emit({"type": "ok", "id": req_id, "agent": status})
                 elif cmd == "agent_approve":
+                    if agent_thread is not None and agent_thread.is_alive():
+                        _emit_error(req_id, "TAEL_ERR_INVALID_INPUT", "An agent step is already executing.")
+                        continue
                     run_id = str(req.get("run_id") or "").strip()
                     interactive = bool(req.get("interactive_permissions", True))
-                    res = agent.approve_plan(run_id, interactive_permissions=interactive)
-                    _emit({"type": "ok", "id": req_id, "result": res.to_dict()})
+
+                    def _run_agent_approve(r_id: Any, r_run_id: str, r_interactive: bool) -> None:
+                        try:
+                            res = agent.approve_plan(r_run_id, interactive_permissions=r_interactive)
+                            _emit({"type": "ok", "id": r_id, "result": res.to_dict()})
+                        except Exception as exc:
+                            _emit_error(r_id, "TAEL_ERR_UNKNOWN", str(exc))
+
+                    agent_thread = threading.Thread(
+                        target=_run_agent_approve,
+                        args=(req_id, run_id, interactive),
+                        daemon=True,
+                    )
+                    agent_thread.start()
                 elif cmd == "agent_permission_respond":
+                    if agent_thread is not None and agent_thread.is_alive():
+                        _emit_error(req_id, "TAEL_ERR_INVALID_INPUT", "An agent step is already executing.")
+                        continue
                     run_id = str(req.get("run_id") or "").strip()
                     decision = str(req.get("decision") or "deny").strip()
                     if decision not in ("allow_once", "allow_session", "deny"):
@@ -595,8 +706,20 @@ def main() -> int:
                             f"Invalid permission decision: {decision}",
                         )
                         continue
-                    res = agent.resolve_permission(run_id, decision)
-                    _emit({"type": "ok", "id": req_id, "result": res.to_dict()})
+
+                    def _run_agent_perm(r_id: Any, r_run_id: str, r_dec: str) -> None:
+                        try:
+                            res = agent.resolve_permission(r_run_id, r_dec)  # type: ignore[arg-type]
+                            _emit({"type": "ok", "id": r_id, "result": res.to_dict()})
+                        except Exception as exc:
+                            _emit_error(r_id, "TAEL_ERR_UNKNOWN", str(exc))
+
+                    agent_thread = threading.Thread(
+                        target=_run_agent_perm,
+                        args=(req_id, run_id, decision),
+                        daemon=True,
+                    )
+                    agent_thread.start()
                 elif cmd == "audit_export":
                     fmt = str(req.get("format") or "json").strip().lower()
                     limit = int(req.get("limit") or 200)
@@ -615,9 +738,24 @@ def main() -> int:
                     status = agent.pause_run(run_id)
                     _emit({"type": "ok", "id": req_id, "agent": status})
                 elif cmd == "agent_resume":
+                    if agent_thread is not None and agent_thread.is_alive():
+                        _emit_error(req_id, "TAEL_ERR_INVALID_INPUT", "An agent step is already executing.")
+                        continue
                     run_id = str(req.get("run_id") or "").strip()
-                    res = agent.resume_run(run_id)
-                    _emit({"type": "ok", "id": req_id, "result": res.to_dict()})
+
+                    def _run_agent_resume(r_id: Any, r_run_id: str) -> None:
+                        try:
+                            res = agent.resume_run(r_run_id)
+                            _emit({"type": "ok", "id": r_id, "result": res.to_dict()})
+                        except Exception as exc:
+                            _emit_error(r_id, "TAEL_ERR_UNKNOWN", str(exc))
+
+                    agent_thread = threading.Thread(
+                        target=_run_agent_resume,
+                        args=(req_id, run_id),
+                        daemon=True,
+                    )
+                    agent_thread.start()
                 elif cmd == "agent_status":
                     run_id = str(req.get("run_id") or "").strip()
                     status = agent.get_run_status(run_id)

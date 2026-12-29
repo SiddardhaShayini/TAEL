@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
-from typing import Iterable, List, Sequence
+import stat
+from typing import Iterable, List, Optional, Sequence
 
 
 class UnsafePathError(ValueError):
@@ -21,10 +23,40 @@ def _check_raw_path_text(raw_path: str | Path) -> str:
     return text
 
 
+def _is_reparse_or_symlink(p: Path) -> bool:
+    if p.is_symlink():
+        return True
+    try:
+        st = os.lstat(p)
+        attrs = getattr(st, "st_file_attributes", 0)
+        reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x0400)
+        if attrs and (attrs & reparse_flag):
+            return True
+    except OSError:
+        return False
+    return False
+
+
+def _reject_symlinks_or_junctions(path: Path, stop_at: Optional[Path] = None) -> None:
+    """Reject symlinks or Windows NTFS junctions along path up to stop_at."""
+    curr = path
+    while True:
+        if _is_reparse_or_symlink(curr):
+            raise UnsafePathError(f"Symlink or junction rejected by PathGuard: {curr}")
+        if stop_at is not None and curr == stop_at:
+            break
+        parent = curr.parent
+        if parent == curr:
+            break
+        curr = parent
+
+
 def validate_safe_local_path(raw_path: str | Path, *, must_exist: bool = True) -> Path:
-    """Canonicalize a local path and reject device paths, null bytes, or non-files."""
+    """Canonicalize a local path and reject device paths, null bytes, symlinks, or non-files."""
     text = _check_raw_path_text(raw_path)
-    resolved = Path(text).expanduser().resolve()
+    raw = Path(text).expanduser()
+    _reject_symlinks_or_junctions(raw)
+    resolved = raw.resolve()
     if must_exist and not resolved.is_file():
         raise UnsafePathError(f"Target path is not an existing regular file: {resolved}")
     return resolved
@@ -39,7 +71,9 @@ class PathGuard:
         roots: List[Path] = []
         for root in approved_roots:
             text = _check_raw_path_text(root)
-            resolved = Path(text).expanduser().resolve()
+            raw_root = Path(text).expanduser()
+            _reject_symlinks_or_junctions(raw_root)
+            resolved = raw_root.resolve()
             if not resolved.is_dir():
                 raise UnsafePathError(f"Approved workspace root must be an existing directory: {resolved}")
             roots.append(resolved)
@@ -66,13 +100,19 @@ class PathGuard:
         candidate = Path(text).expanduser()
         if not candidate.is_absolute():
             candidate = self._roots[0] / candidate
+        _reject_symlinks_or_junctions(candidate)
         resolved = candidate.resolve()
 
-        if not any(resolved == root or resolved.is_relative_to(root) for root in self._roots):
+        matched_root = next(
+            (root for root in self._roots if resolved == root or resolved.is_relative_to(root)),
+            None,
+        )
+        if matched_root is None:
             raise UnsafePathError(
                 f"Path '{resolved}' is outside approved workspace root(s): "
                 f"{[str(r) for r in self._roots]}"
             )
+        _reject_symlinks_or_junctions(resolved, stop_at=matched_root)
 
         if must_exist and not resolved.exists():
             raise UnsafePathError(f"Target path does not exist: {resolved}")
