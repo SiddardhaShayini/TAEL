@@ -56,6 +56,8 @@ def parse_update_manifest(raw_json: str) -> UpdateManifest:
     sha256 = str(data.get("sha256", "")).strip().lower()
     if not download_url:
         raise ValueError("Update manifest missing 'download_url'")
+    if not download_url.lower().startswith("https://"):
+        raise ValueError("Update manifest 'download_url' must use HTTPS")
     if len(sha256) != 64 or any(c not in "0123456789abcdef" for c in sha256):
         raise ValueError("Update manifest 'sha256' must be a 64-char hex digest")
 
@@ -102,6 +104,13 @@ def check_for_updates(
             "current_version": current_version,
             "update_available": False,
             "message": "No update manifest URL configured.",
+        }
+    if not manifest_url.strip().lower().startswith("https://"):
+        return {
+            "status": "error",
+            "current_version": current_version,
+            "update_available": False,
+            "message": "Update manifest URL must use HTTPS.",
         }
     try:
         req = Request(manifest_url, headers={"User-Agent": f"TAEL/{current_version}"})

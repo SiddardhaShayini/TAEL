@@ -50,6 +50,8 @@ env/
 *.db-journal
 ai/embeddings/models/*
 !ai/embeddings/models/.gitkeep
+python-runtime/*
+!python-runtime/.gitkeep
 checkpoints/
 data/
 datasets/

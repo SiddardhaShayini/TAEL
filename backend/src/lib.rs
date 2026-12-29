@@ -25,6 +25,8 @@ pub fn run() {
             commands::health::export_diagnostics,
             commands::health::verify_checksum,
             commands::model::model_list,
+            commands::model::get_models_dir,
+            commands::model::open_models_folder,
             commands::model::model_inspect,
             commands::model::model_load,
             commands::model::model_stream,

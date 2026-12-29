@@ -39,7 +39,7 @@ def open_connection(db_path: Path | str = DEFAULT_DB_PATH, *, load_vec: bool = T
     resolved = Path(db_path)
     resolved.parent.mkdir(parents=True, exist_ok=True)
 
-    conn = sqlite3.connect(str(resolved), timeout=10.0)
+    conn = sqlite3.connect(str(resolved), timeout=10.0, check_same_thread=False)
     conn.row_factory = sqlite3.Row
 
     # Enforce relational integrity, WAL concurrency, and bounded synchronous writes.

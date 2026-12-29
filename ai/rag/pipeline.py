@@ -166,6 +166,16 @@ class RagPipeline:
         k = top_k if top_k is not None else self.top_k
         return self.search_service.search_documents(query, top_k=k, document_id=document_id)
 
+    def search(
+        self,
+        query: str,
+        *,
+        top_k: Optional[int] = None,
+        document_id: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """Alias for ``retrieve()`` for Agent tool and caller compatibility."""
+        return self.retrieve(query, top_k=top_k, document_id=document_id)
+
     def retrieve_texts(
         self,
         query: str,

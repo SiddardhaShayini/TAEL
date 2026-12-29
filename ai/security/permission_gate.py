@@ -15,7 +15,7 @@ class PermissionDeniedError(PermissionError):
 
 
 _BUILTIN_TOOLS: Dict[str, Tuple[str, RiskLevel]] = {
-    "document_ingest": ("Ingest and index a local document for RAG", "medium"),
+    "document_ingest": ("Ingest and index a local document for RAG", "low"),
     "diagnostics_export": ("Export redacted local diagnostics bundle", "low"),
     "session_export": ("Export chat conversation to Markdown or JSON", "low"),
     "settings_reset": ("Reset application settings to defaults", "medium"),
@@ -96,16 +96,14 @@ class PermissionGate:
             )
             return dec in ("allow_once", "always_allow")
 
-        if risk == "critical":
-            self.db.audit_log.record(
-                "tool_check", "deny", tool_name=tool_name, scope=scope, detail="critical requires confirmation"
-            )
-            return False
-
         self.db.audit_log.record(
-            "tool_check", "allow", tool_name=tool_name, scope=scope, detail=detail
+            "tool_check",
+            "deny",
+            tool_name=tool_name,
+            scope=scope,
+            detail=f"{risk} risk requires confirmation",
         )
-        return True
+        return False
 
     def require(
         self,

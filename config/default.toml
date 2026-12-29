@@ -7,6 +7,16 @@ version = "6.1.0"
 environment = "local"
 offline_only = true
 
+[window]
+start_maximized = true
+
+[appearance]
+theme = "system"
+font_size = "md"
+font_family = "system"
+density = "comfortable"
+sidebar_collapsed = false
+
 [paths]
 database = "database/tael.db"
 models_dir = "ai/models"

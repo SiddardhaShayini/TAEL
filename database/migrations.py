@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import re
+import shutil
 import sqlite3
 from typing import List, Tuple
 
@@ -32,19 +33,38 @@ def get_schema_version(conn: sqlite3.Connection) -> int:
     return int(row[0]) if row else 0
 
 
+def _backup_database_if_file(conn: sqlite3.Connection) -> None:
+    """Create a pre-migration .bak copy for file-backed SQLite databases."""
+    try:
+        rows = conn.execute("PRAGMA database_list;").fetchall()
+        for row in rows:
+            if row[1] == "main" and row[2]:
+                db_file = Path(row[2])
+                if db_file.is_file():
+                    shutil.copy2(db_file, db_file.with_suffix(db_file.suffix + ".bak"))
+                break
+    except Exception:
+        pass
+
+
 def apply_migrations(
     conn: sqlite3.Connection,
     migrations_dir: Path = MIGRATIONS_DIR,
 ) -> int:
     """Apply all pending SQL migrations in version order and return the new version."""
     current = get_schema_version(conn)
-    for version, sql_path in discover_migrations(migrations_dir):
-        if version <= current:
-            continue
+    pending = [(v, p) for v, p in discover_migrations(migrations_dir) if v > current]
+    if pending:
+        _backup_database_if_file(conn)
+
+    for version, sql_path in pending:
         sql = sql_path.read_text(encoding="utf-8")
-        # Strip comment-only lines/statements safely via executescript after transaction safety.
         conn.executescript(sql)
         conn.execute(f"PRAGMA user_version = {int(version)};")
         conn.commit()
         current = version
+
+    fk_violations = conn.execute("PRAGMA foreign_key_check;").fetchall()
+    if fk_violations:
+        raise sqlite3.IntegrityError(f"Foreign key check failed after migrations: {fk_violations}")
     return current

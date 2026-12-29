@@ -48,6 +48,8 @@ def tool_read_file(
         raise ValueError("'path' is required for read_file.")
 
     target = guard.resolve_in_workspace(raw_path, must_exist=True, must_be_file=True)
+    # Revalidate immediately before open to narrow TOCTOU window.
+    target = guard.resolve_in_workspace(raw_path, must_exist=True, must_be_file=True)
     with target.open("rb") as fh:
         raw = fh.read(_MAX_READ_BYTES + 1)
     truncated_bytes = len(raw) > _MAX_READ_BYTES
@@ -128,8 +130,11 @@ def tool_write_file(
             "diff": diff_text,
         }
 
+    target = guard.resolve_in_workspace(raw_path, must_exist=False)
     if create_dirs:
         target.parent.mkdir(parents=True, exist_ok=True)
+    # Revalidate immediately before write to narrow TOCTOU window.
+    target = guard.resolve_in_workspace(raw_path, must_exist=False)
     target.write_text(new_content, encoding="utf-8")
 
     return {

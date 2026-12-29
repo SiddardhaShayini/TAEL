@@ -18,10 +18,10 @@ This guide gets you running **TAEL** locally on Windows 11 (target baseline: Int
 
 ---
 
-## Option 1: Using the Windows Installer (`v6.0.0`)
+## Option 1: Using the Windows Installer (`v6.1.1`)
 
-1. Download and run `TAEL_6.0.0_x64-setup.exe` (or `TAEL_6.0.0_x64_en-US.msi`) from the [v6.0.0 Release](https://github.com/SiddardhaShayini/TAEL/releases/tag/v6.0.0).
-   - *Note:* `BAAI/bge-small-en-v1.5` ONNX embeddings are bundled inside the installer. The 2.00 GB `.gguf` LLM is kept separate due to NSIS and GitHub Releases' 2 GiB file-size limit.
+1. Download and run `TAEL_6.1.0_x64-setup.exe` (or `TAEL_6.1.0_x64_en-US.msi`) from the release artifacts (built via `.\installer\build_windows.ps1`).
+   - *Note:* A self-contained Python 3.12 runtime and `BAAI/bge-small-en-v1.5` ONNX embeddings are bundled inside the installer (no system Python required for end users). The `.gguf` LLM is kept separate due to installer size limits. Tesseract OCR is optional (only needed for scanned PDFs/image OCR).
 2. Launch **TAEL** from your Desktop or Start Menu.
 3. Open the **Models** tab and click **Browse GGUF...** to select your local `.gguf` model file — **or** copy it into:
    ```text
@@ -68,7 +68,7 @@ This guide gets you running **TAEL** locally on Windows 11 (target baseline: Int
 
 # Or run individual stages:
 python tools/lint_boundaries.py
-python -m unittest discover -s tests -v
+python -m pytest tests/ tael-agent/tests/ -q
 npm --prefix frontend run build
 cargo test --manifest-path backend/Cargo.toml --offline -j 2
 ```
