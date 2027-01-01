@@ -198,7 +198,7 @@ class AgentPlanner:
 
         if workspace and decision.needs_workspace and ("list_dir" in tool_set or "search_code" in tool_set):
             lowered = cleaned_goal.lower()
-            if any(k in lowered for k in ("search", "find", "grep", "where", "code")) and "search_code" in tool_set:
+            if any(k in lowered for k in ("search", "find", "grep", "where")) and "search_code" in tool_set:
                 steps.append(
                     PlanStep(
                         step_index=idx,
@@ -217,6 +217,25 @@ class AgentPlanner:
                         description="Inspect approved workspace directory structure.",
                         tool_name="list_dir",
                         args={"path": "."},
+                    )
+                )
+                idx += 1
+
+        if workspace and "write_file" in tool_set:
+            write_match = re.search(
+                r"\b(?:create|write|save(?:\s+to)?|generate)\s+(?:a\s+|an\s+|the\s+)?(?:file\s+)?([A-Za-z0-9_./\\-]+\.(?:txt|md|json|csv|toml|yaml|yml|log))\b",
+                cleaned_goal,
+                re.IGNORECASE,
+            )
+            if write_match:
+                target_file = write_match.group(1).replace("\\", "/")
+                steps.append(
+                    PlanStep(
+                        step_index=idx,
+                        action="write_file",
+                        description=f"Write summary output to '{target_file}' inside the approved workspace.",
+                        tool_name="write_file",
+                        args={"path": target_file, "create_dirs": True},
                     )
                 )
                 idx += 1

@@ -31,10 +31,16 @@ class PermissionGate:
         self._register_builtins()
 
     def _register_builtins(self) -> None:
+        existing_map = {t["name"]: t for t in self.db.tools_permissions.list_tools()}
         for name, (desc, risk) in _BUILTIN_TOOLS.items():
-            existing = [t for t in self.db.tools_permissions.list_tools() if t["name"] == name]
-            if not existing:
+            existing = existing_map.get(name)
+            if existing is None:
                 self.db.tools_permissions.register_tool(name, desc, risk, enabled=True)
+            elif existing.get("risk_level") != risk or existing.get("description") != desc:
+                # Reconcile canonical built-in risk level/description while preserving user enabled flag.
+                self.db.tools_permissions.register_tool(
+                    name, desc, risk, enabled=bool(existing.get("enabled", 1))
+                )
 
     def set_decision(self, tool_name: str, scope: str, decision: PermissionDecision) -> None:
         self.db.tools_permissions.set_permission(tool_name, scope, decision)

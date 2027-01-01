@@ -46,6 +46,46 @@ _REDACT_RE = re.compile(
 )
 
 
+def _synthesize_write_content(goal: str, workspace: Optional[str], tool_results: List[ToolResult]) -> str:
+    """Build deterministic plain-text summary content from prior tool observations."""
+    lines: List[str] = [
+        f"TAEL Workspace Summary",
+        f"Goal: {goal}",
+    ]
+    if workspace:
+        lines.append(f"Workspace: {workspace}")
+    lines.append("")
+
+    wrote_section = False
+    for tr in tool_results:
+        if not tr.allowed or tr.error:
+            continue
+        out = tr.output
+        if tr.tool_name == "list_dir" and isinstance(out, dict):
+            entries = out.get("entries") or []
+            lines.append(f"Directory listing ({out.get('path', '.')}) — {len(entries)} item(s):")
+            for entry in entries:
+                if isinstance(entry, dict):
+                    kind = "DIR " if entry.get("is_dir") else "FILE"
+                    lines.append(f"- [{kind}] {entry.get('name', '')}")
+                else:
+                    lines.append(f"- {entry}")
+            lines.append("")
+            wrote_section = True
+        elif tr.tool_name == "search_code" and isinstance(out, dict):
+            matches = out.get("matches") or []
+            lines.append(f"Search matches ({len(matches)}):")
+            for m in matches[:25]:
+                if isinstance(m, dict):
+                    lines.append(f"- {m.get('path', '')}:{m.get('line', '')} {str(m.get('text', '')).strip()}")
+            lines.append("")
+            wrote_section = True
+
+    if not wrote_section:
+        lines.append("No workspace tool outputs were available for this summary.")
+    return "\n".join(lines).rstrip() + "\n"
+
+
 def _redact_and_truncate(text: Optional[str], max_bytes: int = 4096) -> Optional[str]:
     if text is None:
         return None
@@ -757,9 +797,14 @@ class TaelAgent:
 
                 self._current_run = run
                 try:
+                    effective_args = dict(step.args) if step.args else {"query": ctx.goal}
+                    if step.tool_name == "write_file" and not str(effective_args.get("content") or "").strip():
+                        effective_args["content"] = _synthesize_write_content(
+                            ctx.goal, ctx.workspace, run.tool_results
+                        )
                     res = self.tools.run(
                         step.tool_name,
-                        step.args or {"query": ctx.goal},
+                        effective_args,
                         scope=run.session_id or "*",
                         prompt_callback=effective_callback,
                     )
