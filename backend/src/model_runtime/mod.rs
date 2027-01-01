@@ -386,6 +386,11 @@ fn spawn_worker(
                         let _ = app.emit("agent://permission_request", &msg);
                     }
                 }
+                "progress_event" => {
+                    if let Some(app) = &app_handle {
+                        let _ = app.emit("tael://progress", &msg);
+                    }
+                }
                 "error" => {
                     let req_id = msg.get("id").and_then(|v| v.as_str()).map(str::to_string);
                     let mut routed = false;
