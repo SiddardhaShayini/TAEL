@@ -26,7 +26,7 @@ Subject to a executed Commercial License Agreement and payment of applicable fee
 
 - Licensor grants Licensee a non-exclusive, non-transferable (unless otherwise agreed in writing) license to use, deploy, and/or distribute TAEL AI internally or as part of Licensee's commercial product.
 - **No Trademark Grant:** This license does not grant permission to use the "TAEL AI" name, logos, or trademarks for endorsement without prior written consent.
-- **Third-Party Components:** Third-party dependencies (including `PyMuPDF`, `llama.cpp`, `Tauri`, `sqlite-vec`, and `ONNX Runtime`) remain subject to their respective licenses as documented in [docs/LICENSE_AUDIT.md](docs/LICENSE_AUDIT.md).
+- **Third-Party Components:** Third-party dependencies (including `pypdf`, `pypdfium2`, `llama.cpp`, `Tauri`, `sqlite-vec`, and `ONNX Runtime`) remain subject to their respective licenses as documented in [docs/LICENSE_AUDIT.md](docs/LICENSE_AUDIT.md).
 
 ---
 

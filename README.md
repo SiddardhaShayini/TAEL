@@ -82,7 +82,7 @@ TAEL Agent (`tael-agent` + `AgentView`) provides bounded, human-in-the-loop exec
     </td>
     <td width="50%" valign="top">
       <h3>&#128218; 100% Local RAG + OCR</h3>
-      Ingest PDFs (<strong>PyMuPDF</strong>), Markdown/text, and scanned images (<strong>Tesseract OCR</strong>) into <code>sqlite-vec</code> using bundled <strong>BAAI/bge-small-en-v1.5</strong> ONNX embeddings.
+      Ingest PDFs (<strong>pypdf</strong>), Markdown/text, and scanned images (<strong>Tesseract OCR</strong>) into <code>sqlite-vec</code> using bundled <strong>BAAI/bge-small-en-v1.5</strong> ONNX embeddings.
     </td>
   </tr>
   <tr>
@@ -107,7 +107,7 @@ flowchart TB
     Core["Rust Backend (Async IPC + Lifecycle + Native File Dialogs)"]
     AI["Python AI Worker (Prompt Enhancement, Adaptive Params, ContextBuilder, HardwareMonitor)"]
     LLM["llama.cpp (GGUF Runtime, CPU-only)"]
-    RAG["Local RAG (PyMuPDF + Tesseract OCR + bge-small-en-v1.5 ONNX)"]
+    RAG["Local RAG (pypdf + optional pypdfium2/Tesseract OCR + bge-small-en-v1.5 ONNX)"]
     DB[("SQLite + sqlite-vec (tael.db)")]
 
     UI <--> Core
@@ -132,7 +132,7 @@ flowchart TB
 | **Rendering** | `markdown-it` + Shiki | Markdown & syntax-highlighted code blocks with copy button |
 | **Native Backend** | Rust (`rusqlite`, `sqlite-vec`, `rfd`) | Async IPC, DB lifecycle, native file picker |
 | **Local LLM** | `llama.cpp` (`llama-cpp-python`) | CPU-only quantized GGUF inference |
-| **Embeddings & RAG** | `BAAI/bge-small-en-v1.5` (ONNX Runtime) + PyMuPDF + Tesseract OCR | 384-dim local vector retrieval & OCR |
+| **Embeddings & RAG** | `BAAI/bge-small-en-v1.5` (ONNX Runtime) + `pypdf` + optional `pypdfium2`/Tesseract OCR | 384-dim local vector retrieval & OCR |
 | **Database** | SQLite + `sqlite-vec` | Single-file relational + vector storage (`tael.db`) |
 | **Monitoring & Logs** | `psutil` + `loguru` | Hardware-aware degradation & rotating logs |
 | **Config** | TOML (`config/default.toml`) | Human-editable configuration |
@@ -171,7 +171,7 @@ $env:CARGO_BUILD_JOBS = "2"
 |---|---|
 | [QUICKSTART.md](QUICKSTART.md) | Step-by-step installation, model loading, RAG, and dev setup |
 | [TAEL_Vision_Plan.md](TAEL_Vision_Plan.md) | Complete 26-section architecture, DB schema, and System Prompt |
-| [docs/LICENSE_AUDIT.md](docs/LICENSE_AUDIT.md) | Full license compliance table (including PyMuPDF AGPL-3.0 notice) |
+| [docs/LICENSE_AUDIT.md](docs/LICENSE_AUDIT.md) | Full permissive license compliance table (v6.2) |
 | [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md) | Verification results & 30-minute target-laptop soak test |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | How to contribute to TAEL |
 | [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | Community standards & Contributor Covenant 2.1 |

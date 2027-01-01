@@ -1,4 +1,4 @@
-"""Document parsers for plain text, code, DOCX, PDF (PyMuPDF), and OCR (Tesseract)."""
+"""Document parsers for plain text, code, DOCX, PDF (pypdf + optional pypdfium2), and OCR (Tesseract)."""
 
 from __future__ import annotations
 
@@ -111,23 +111,48 @@ def parse_document_pages(
         return ([(None, text)] if text else []), mime
 
     if ext == ".pdf":
-        import pymupdf
-        from PIL import Image
+        from pypdf import PdfReader
 
         pages: List[Tuple[Optional[int], str]] = []
-        with pymupdf.open(str(path)) as doc:
-            for page_index in range(len(doc)):
-                page = doc.load_page(page_index)
-                page_txt = page.get_text("text").strip()
+        try:
+            reader = PdfReader(str(path))
+        except Exception as exc:
+            raise DocumentParseError(f"Failed to read PDF file '{path}': {exc}") from exc
+
+        pdfium_doc = None
+        try:
+            for page_index, page in enumerate(reader.pages):
+                try:
+                    page_txt = (page.extract_text() or "").strip()
+                except Exception:
+                    page_txt = ""
                 if len(page_txt) < 20:
-                    pix = page.get_pixmap(dpi=150)
-                    img_bytes = pix.tobytes("png")
-                    with Image.open(io.BytesIO(img_bytes)) as img:
-                        ocr_txt = _ocr_pil_image(img, tesseract_cmd=tesseract_path)
+                    ocr_txt = ""
+                    if resolve_tesseract_cmd(tesseract_path) is not None:
+                        try:
+                            import pypdfium2 as pdfium
+
+                            if pdfium_doc is None:
+                                pdfium_doc = pdfium.PdfDocument(str(path))
+                            pdf_page = pdfium_doc[page_index]
+                            bitmap = pdf_page.render(scale=150 / 72.0)
+                            pil_img = bitmap.to_pil()
+                            try:
+                                ocr_txt = _ocr_pil_image(pil_img, tesseract_cmd=tesseract_path)
+                            finally:
+                                pil_img.close()
+                        except (ImportError, OcrUnavailableError):
+                            ocr_txt = ""
                     if ocr_txt:
                         page_txt = ocr_txt
                 if page_txt:
                     pages.append((page_index + 1, page_txt))
+        finally:
+            if pdfium_doc is not None:
+                try:
+                    pdfium_doc.close()
+                except Exception:
+                    pass
         return pages, "application/pdf"
 
     if ext in IMAGE_EXTENSIONS:

@@ -709,7 +709,7 @@ export function SettingsView({
                 </div>
                 <div className="flex justify-between px-4 py-2.5">
                   <span className="text-muted-foreground">AI &amp; Storage</span>
-                  <span className="font-medium">llama.cpp • SQLite + sqlite-vec • PyMuPDF</span>
+                  <span className="font-medium">llama.cpp • SQLite + sqlite-vec • pypdf</span>
                 </div>
                 <div className="flex justify-between px-4 py-2.5">
                   <span className="text-muted-foreground">License</span>
