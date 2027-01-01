@@ -71,7 +71,7 @@ export function DocumentsView({
         <div>
           <h2 className="text-lg font-semibold">Local Documents & RAG</h2>
           <p className="text-xs text-muted-foreground">
-            Ingest PDFs, Markdown, text files, or scanned images locally using PyMuPDF, Tesseract OCR,
+            Ingest PDFs, Markdown, text files, or scanned images locally using pypdf, optional Tesseract OCR,
             and sqlite-vec (BAAI/bge-small-en-v1.5). Drag &amp; drop a file or enter its local path.
           </p>
         </div>

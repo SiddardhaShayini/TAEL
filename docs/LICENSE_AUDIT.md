@@ -24,8 +24,9 @@
 | **Tesseract OCR** | Scanned PDF / image OCR | Apache-2.0 | Permissive — compliant |
 | **psutil** | Hardware monitoring | BSD-3-Clause | Permissive — compliant |
 | **loguru** | Rotating file logging | MIT | Permissive — compliant |
-| **PyMuPDF (`pymupdf`)** | PDF text & page rendering | **AGPL-3.0** | **Copyleft Notice** (see below) |
+| **pypdf (`pypdf`)** | PDF text extraction | BSD-3-Clause | Permissive — compliant |
+| **pypdfium2 (`pypdfium2`)** | Optional PDF page rendering for OCR | Apache-2.0 / BSD-3-Clause | Permissive — compliant |
 
-## Actionable Note on PyMuPDF (AGPL-3.0)
-- For personal/internal use or source distributions under compatible terms, PyMuPDF (`AGPL-3.0`) is free and open-source.
-- Before distributing closed-source or non-AGPL standalone binary installers containing Python PDF dependencies, either comply with AGPL-3.0 source-disclosure terms or swap `ai/rag/parsers.py` to `pypdf` (BSD-3-Clause) + `pypdfium2` (Apache-2.0).
+## v6.2 License Remediation Note
+- Replaced `PyMuPDF` (`AGPL-3.0`) with `pypdf` (`BSD-3-Clause`) + optional `pypdfium2` (`Apache-2.0 / BSD-3-Clause`) in `ai/rag/parsers.py`.
+- All bundled and runtime dependencies are now **100% permissively licensed** (no AGPL-3.0 copyleft dependency remains).

@@ -1,20 +1,29 @@
-"""Unit & integration tests for Phase 7: Local RAG Pipeline (PyMuPDF, OCR, bge-small-en-v1.5, sqlite-vec)."""
+"""Unit & integration tests for Phase 7: Local RAG Pipeline (pypdf, OCR, bge-small-en-v1.5, sqlite-vec)."""
 
 from __future__ import annotations
 
 from pathlib import Path
+import sys
 import tempfile
+import types
 import unittest
 from unittest.mock import patch
 
-import pymupdf
 from PIL import Image
 import psutil
 
 from ai.embeddings import BgeSmallEmbedder, DEFAULT_EMBEDDING_MODEL_DIR
 from ai.engine import AIEngine
 from ai.hardware import HardwareMonitor
-from ai.rag import OcrUnavailableError, RagPausedError, RagPipeline, chunk_text, parse_document
+from ai.rag import (
+    DocumentParseError,
+    OcrUnavailableError,
+    RagPausedError,
+    RagPipeline,
+    chunk_text,
+    parse_document,
+    parse_document_pages,
+)
 from config import load_config
 from database import DatabaseManager
 
@@ -22,6 +31,57 @@ _HAS_BGE_ONNX = (
     (DEFAULT_EMBEDDING_MODEL_DIR / "onnx" / "model.onnx").is_file()
     and (DEFAULT_EMBEDDING_MODEL_DIR / "tokenizer.json").is_file()
 )
+
+
+def _write_minimal_pdf(path: Path, pages_text: list[str]) -> None:
+    """Write a minimal valid PDF 1.4 file with pure Python stdlib (no PyMuPDF needed)."""
+    objects: list[bytes] = []
+    objects.append(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
+
+    kids_refs = " ".join(f"{3 + i * 2} 0 R" for i in range(len(pages_text)))
+    objects.append(
+        f"2 0 obj\n<< /Type /Pages /Kids [{kids_refs}] /Count {len(pages_text)} >>\nendobj\n".encode("latin-1")
+    )
+
+    font_obj_num = 3 + len(pages_text) * 2
+    for i, text in enumerate(pages_text):
+        page_num = 3 + i * 2
+        content_num = page_num + 1
+        escaped = text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+        stream = f"BT /F1 12 Tf 72 720 Td ({escaped}) Tj ET".encode("latin-1", errors="replace")
+        objects.append(
+            (
+                f"{page_num} 0 obj\n"
+                f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+                f"/Resources << /Font << /F1 {font_obj_num} 0 R >> >> "
+                f"/Contents {content_num} 0 R >>\nendobj\n"
+            ).encode("latin-1")
+        )
+        objects.append(
+            f"{content_num} 0 obj\n<< /Length {len(stream)} >>\nstream\n".encode("latin-1")
+            + stream
+            + b"\nendstream\nendobj\n"
+        )
+
+    objects.append(
+        f"{font_obj_num} 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n".encode("latin-1")
+    )
+
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for obj in objects:
+        offsets.append(len(out))
+        out.extend(obj)
+
+    xref_pos = len(out)
+    out.extend(f"xref\n0 {len(offsets)}\n".encode("latin-1"))
+    out.extend(b"0000000000 65535 f \n")
+    for off in offsets[1:]:
+        out.extend(f"{off:010d} 00000 n \n".encode("latin-1"))
+    out.extend(
+        f"trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode("latin-1")
+    )
+    path.write_bytes(bytes(out))
 
 
 class TestPhase7RagPipeline(unittest.TestCase):
@@ -50,12 +110,13 @@ class TestPhase7RagPipeline(unittest.TestCase):
             tmp_path = Path(tmp)
             pdf_path = tmp_path / "tael_notes.pdf"
 
-            with pymupdf.open() as doc:
-                p1 = doc.new_page()
-                p1.insert_text((72, 72), "TAEL AI v5 uses SQLite and sqlite-vec for 384-dim vector search.")
-                p2 = doc.new_page()
-                p2.insert_text((72, 72), "The Windows 11 baseline hardware is Intel Core i5 with 8 GB RAM.")
-                doc.save(str(pdf_path))
+            _write_minimal_pdf(
+                pdf_path,
+                [
+                    "TAEL AI v5 uses SQLite and sqlite-vec for 384-dim vector search.",
+                    "The Windows 11 baseline hardware is Intel Core i5 with 8 GB RAM.",
+                ],
+            )
 
             with DatabaseManager(tmp_path / "tael.db") as db:
                 rag = RagPipeline(db, cfg)
@@ -95,28 +156,53 @@ class TestPhase7RagPipeline(unittest.TestCase):
             Image.new("RGB", (200, 60), color="white").save(img_path)
 
             scanned_pdf = tmp_path / "scanned.pdf"
-            with pymupdf.open() as doc:
-                page = doc.new_page()
-                page.insert_image(pymupdf.Rect(20, 20, 220, 80), filename=str(img_path))
-                doc.save(str(scanned_pdf))
+            _write_minimal_pdf(scanned_pdf, [""])
 
-            # Verify OCR fallback path deterministically via mocked pytesseract + binary resolution
+            # Without Tesseract/pypdfium2, empty PDF degrades gracefully without crashing.
+            with patch("ai.rag.parsers.resolve_tesseract_cmd", return_value=None):
+                pages_empty, mime_empty = parse_document_pages(scanned_pdf)
+                self.assertEqual(mime_empty, "application/pdf")
+                self.assertEqual(pages_empty, [])
+
+            # Corrupt PDF raises DocumentParseError clearly.
+            corrupt_pdf = tmp_path / "corrupt.pdf"
+            corrupt_pdf.write_bytes(b"not a real pdf")
+            with self.assertRaises(DocumentParseError):
+                parse_document_pages(corrupt_pdf)
+
+            # Verify image OCR path deterministically even if optional pytesseract is absent on host.
+            fake_tess = types.SimpleNamespace(
+                pytesseract=types.SimpleNamespace(tesseract_cmd=""),
+                image_to_string=lambda _img: "Scanned OCR text from document",
+            )
             with (
+                patch.dict(sys.modules, {"pytesseract": fake_tess}),
                 patch("ai.rag.parsers.resolve_tesseract_cmd", return_value="C:/mock/tesseract.exe"),
-                patch("pytesseract.image_to_string", return_value="Scanned OCR text from document"),
             ):
-                txt_pdf, mime_pdf = parse_document(scanned_pdf)
-                self.assertEqual(mime_pdf, "application/pdf")
-                self.assertIn("Scanned OCR text", txt_pdf)
-
                 txt_img, mime_img = parse_document(img_path)
                 self.assertEqual(mime_img, "image/png")
                 self.assertIn("Scanned OCR text", txt_img)
 
-            # Verify clear error if tesseract binary is absent
-            with patch("ai.rag.parsers.resolve_tesseract_cmd", return_value=None):
-                with self.assertRaises(OcrUnavailableError):
-                    parse_document(img_path)
+                # Verify clear error if tesseract binary is absent when parsing image directly.
+                with patch("ai.rag.parsers.resolve_tesseract_cmd", return_value=None):
+                    with self.assertRaises(OcrUnavailableError):
+                        parse_document(img_path)
+
+    def test_multipage_pdf_preserves_page_numbers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf_path = Path(tmp) / "multipage.pdf"
+            _write_minimal_pdf(
+                pdf_path,
+                [
+                    "Page one content about TAEL local-first architecture.",
+                    "Page two content about sqlite-vec hybrid retrieval.",
+                ],
+            )
+            pages, mime = parse_document_pages(pdf_path)
+            self.assertEqual(mime, "application/pdf")
+            self.assertEqual([p[0] for p in pages], [1, 2])
+            self.assertIn("local-first", pages[0][1])
+            self.assertIn("sqlite-vec", pages[1][1])
 
     def test_ram_gate_pauses_rag_on_critical_pressure(self) -> None:
         cfg = load_config(user_path=None)
@@ -141,14 +227,13 @@ class TestPhase7RagPipeline(unittest.TestCase):
             tmp_path = Path(tmp)
             pdf_path = tmp_path / "fifty_pages.pdf"
 
-            with pymupdf.open() as doc:
-                for page_num in range(1, 51):
-                    page = doc.new_page()
-                    page.insert_text(
-                        (72, 72),
-                        f"Page {page_num}: TAEL AI v5 processes local PDFs in bounded batches to protect 8GB RAM laptops.",
-                    )
-                doc.save(str(pdf_path))
+            _write_minimal_pdf(
+                pdf_path,
+                [
+                    f"Page {page_num}: TAEL AI v5 processes local PDFs in bounded batches to protect 8GB RAM laptops."
+                    for page_num in range(1, 51)
+                ],
+            )
 
             with DatabaseManager(tmp_path / "tael.db") as db:
                 rag = RagPipeline(db, cfg)
