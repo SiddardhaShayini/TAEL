@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/SiddardhaShayini/TAEL/releases/tag/v6.1.1"><img src="https://img.shields.io/badge/release-v6.1.1-2563eb?style=for-the-badge" alt="Release v6.1.1" /></a>
+  <a href="https://github.com/SiddardhaShayini/TAEL/releases/tag/v6.2.0"><img src="https://img.shields.io/badge/release-v6.2.0-2563eb?style=for-the-badge" alt="Release v6.2.0" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-16a34a?style=for-the-badge" alt="Apache 2.0 License" /></a>
   <img src="https://img.shields.io/badge/platform-Windows%2011%20x64-0078d4?style=for-the-badge&logo=windows" alt="Windows 11" />
   <img src="https://img.shields.io/badge/Tauri-v2-24c8db?style=for-the-badge&logo=tauri&logoColor=white" alt="Tauri v2" />
@@ -162,8 +162,8 @@ No OpenAI/Anthropic/Gemini/HF Inference APIs, no LangChain/LangGraph/AutoGen/Cre
 
 See **[QUICKSTART.md](QUICKSTART.md)** for full step-by-step instructions.
 
-### Option A — Windows Installer (`v6.1.1`)
-Download `TAEL_6.1.1_x64-setup.exe` (or `.msi`) from the [Releases](https://github.com/SiddardhaShayini/TAEL/releases/tag/v6.1.1) page, install it, and load your `.gguf` model via **Models → Browse GGUF...**.
+### Option A — Windows Installer (`v6.2.0`)
+Download `TAEL_6.2.0_x64-setup.exe` (or `.msi`) from the [Releases](https://github.com/SiddardhaShayini/TAEL/releases/tag/v6.2.0) page, install it, and load your `.gguf` model via **Models → Browse GGUF...**.
 
 ### Option B — Run from Source
 ```powershell

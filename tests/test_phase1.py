@@ -13,7 +13,7 @@ class TestConfigLoader(unittest.TestCase):
     def test_load_default_config(self) -> None:
         cfg = load_config(user_path=None)
         self.assertEqual(cfg["app"]["name"], "TAEL")
-        self.assertEqual(cfg["app"]["version"], "6.1.0")
+        self.assertEqual(cfg["app"]["version"], "6.2.0")
         self.assertTrue(cfg["app"]["offline_only"])
         self.assertEqual(cfg["rag"]["embedding_dim"], 384)
         self.assertFalse(cfg["security"]["allow_network_tools"])

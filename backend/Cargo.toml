@@ -1,6 +1,6 @@
 [package]
 name = "tael-backend"
-version = "6.1.0"
+version = "6.2.0"
 description = "TAEL — Local-first, privacy-first AI platform (Tauri v2 backend)"
 authors = ["Siddardha Shayini"]
 license = "Apache-2.0"
