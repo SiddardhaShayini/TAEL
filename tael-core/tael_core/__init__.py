@@ -12,4 +12,6 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if (_REPO_ROOT / "ai").is_dir() and str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-__all__ = ["CORE_API_VERSION"]
+from tael_core.router import CapabilityRouter, RoutingDecision  # noqa: E402
+
+__all__ = ["CORE_API_VERSION", "CapabilityRouter", "RoutingDecision"]

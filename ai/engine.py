@@ -14,6 +14,7 @@ from ai.rag import RagPipeline
 from ai.parameters import AdaptiveParameterEngine, AdaptiveResult
 from ai.prompts import TAEL_SYSTEM_PROMPT
 from ai.providers.base import IModelProvider
+from ai.router import CapabilityRouter, RoutingDecision
 from config import load_config
 from database import DatabaseManager
 
@@ -25,6 +26,7 @@ class PreparedInference:
     approved_prompt: str
     context: BuiltContext
     parameters: AdaptiveResult
+    routing: Optional[RoutingDecision] = None
 
 
 class AIEngine:
@@ -37,6 +39,7 @@ class AIEngine:
     ) -> None:
         self.config = app_config or load_config()
         self.analyzer = PromptAnalyzer()
+        self.router = CapabilityRouter(self.analyzer)
         self.enhancer = PromptEnhancer(self.analyzer)
         self.adaptive = AdaptiveParameterEngine(self.analyzer)
         self.context_builder = ContextBuilder()
@@ -44,6 +47,36 @@ class AIEngine:
 
     def analyze_prompt(self, prompt: str, *, has_rag_context: bool = False) -> PromptAnalysis:
         return self.analyzer.analyze(prompt, has_rag_context=has_rag_context)
+
+    def route_prompt(
+        self,
+        prompt: str,
+        *,
+        use_rag: bool = False,
+        has_focused_document: bool = False,
+        workspace: Optional[str] = None,
+        remember_memory: Optional[bool] = None,
+    ) -> RoutingDecision:
+        mem_cfg = self.config.get("memory", {})
+        app_cfg = self.config.get("app", {})
+        sec_cfg = self.config.get("security", {})
+        mem_enabled = (
+            remember_memory
+            if remember_memory is not None
+            else bool(
+                mem_cfg.get("remember_personal_info", False)
+                or mem_cfg.get("remember_long_term", False)
+            )
+        )
+        return self.router.route(
+            prompt,
+            use_rag=use_rag,
+            has_focused_document=has_focused_document,
+            workspace=workspace,
+            remember_memory=mem_enabled,
+            offline_only=bool(app_cfg.get("offline_only", True)),
+            allow_network_tools=bool(sec_cfg.get("allow_network_tools", False)),
+        )
 
     def create_enhancement_draft(
         self,
@@ -102,12 +135,41 @@ class AIEngine:
         manual_overrides: Optional[Dict[str, Any]] = None,
         hardware_caps: Optional[Dict[str, Any]] = None,
     ) -> PreparedInference:
+        mem_cfg = self.config.get("memory", {})
+        app_cfg = self.config.get("app", {})
+        sec_cfg = self.config.get("security", {})
+        if memory_manager is not None:
+            ms = memory_manager.get_settings()
+            if isinstance(ms, dict):
+                mem_enabled = bool(
+                    ms.get("remember_personal_info", False)
+                    or ms.get("remember_long_term", False)
+                )
+            else:
+                mem_enabled = bool(
+                    getattr(ms, "remember_personal_info", False)
+                    or getattr(ms, "remember_long_term", False)
+                )
+        else:
+            mem_enabled = bool(
+                mem_cfg.get("remember_personal_info", False)
+                or mem_cfg.get("remember_long_term", False)
+            )
+        routing = self.router.route(
+            approved_prompt,
+            use_rag=use_rag,
+            has_focused_document=bool(rag_document_id),
+            remember_memory=mem_enabled,
+            offline_only=bool(app_cfg.get("offline_only", True)),
+            allow_network_tools=bool(sec_cfg.get("allow_network_tools", False)),
+        )
+
         resolved_memories: Sequence[str] = (
             memories
             if memories is not None
             else (
                 memory_manager.retrieve_relevant_memories(approved_prompt)
-                if memory_manager is not None
+                if (memory_manager is not None and mem_enabled)
                 else ()
             )
         )
@@ -116,7 +178,7 @@ class AIEngine:
             if rag_chunks is not None
             else (
                 rag_pipeline.retrieve_texts(approved_prompt, document_id=rag_document_id)
-                if (use_rag and rag_pipeline is not None)
+                if (rag_pipeline is not None and (use_rag or rag_document_id or routing.needs_rag))
                 else ()
             )
         )
@@ -162,4 +224,5 @@ class AIEngine:
             approved_prompt=approved_prompt,
             context=context,
             parameters=params,
+            routing=routing,
         )

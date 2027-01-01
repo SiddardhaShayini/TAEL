@@ -8,6 +8,7 @@ import re
 from typing import Any, Callable, Dict, List, Literal, Optional, Sequence
 
 from ai.analyzer import PromptAnalysis, PromptAnalyzer
+from tael_core.router import CapabilityRouter
 
 StepStatus = Literal["pending", "running", "completed", "skipped", "failed"]
 MIN_PLAN_STEPS = 2
@@ -140,9 +141,11 @@ class AgentPlanner:
         self,
         analyzer: Optional[PromptAnalyzer] = None,
         *,
+        router: Optional[CapabilityRouter] = None,
         max_steps: int = MAX_PLAN_STEPS,
     ) -> None:
         self.analyzer = analyzer or PromptAnalyzer()
+        self.router = router or CapabilityRouter(self.analyzer)
         self.max_steps = max(1, min(MAX_PLAN_STEPS, int(max_steps)))
 
     def create_plan(
@@ -172,11 +175,17 @@ class AgentPlanner:
             except Exception:
                 pass
 
+        decision = self.router.route(
+            cleaned_goal,
+            use_rag=has_rag_context,
+            workspace=workspace,
+            analysis=analysis,
+        )
         steps: List[PlanStep] = []
         idx = 1
         tool_set = set(available_tools) if available_tools is not None else set()
 
-        if analysis.needs_memory:
+        if decision.needs_memory:
             steps.append(
                 PlanStep(
                     step_index=idx,
@@ -187,7 +196,7 @@ class AgentPlanner:
             )
             idx += 1
 
-        if workspace and ("list_dir" in tool_set or "search_code" in tool_set):
+        if workspace and decision.needs_workspace and ("list_dir" in tool_set or "search_code" in tool_set):
             lowered = cleaned_goal.lower()
             if any(k in lowered for k in ("search", "find", "grep", "where", "code")) and "search_code" in tool_set:
                 steps.append(
@@ -212,7 +221,7 @@ class AgentPlanner:
                 )
                 idx += 1
 
-        if analysis.needs_rag or has_rag_context:
+        if decision.needs_rag or has_rag_context:
             steps.append(
                 PlanStep(
                     step_index=idx,
