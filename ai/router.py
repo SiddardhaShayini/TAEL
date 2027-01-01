@@ -50,11 +50,11 @@ _EVERGREEN_STATIC_PATTERNS = re.compile(
 _WORKSPACE_ACTION_PATTERNS = re.compile(
     r"\b("
     r"in (?:this|the|my) (?:repo|repository|project|codebase|workspace|folder|directory)|"
-    r"(?:list|explore|browse|show|inspect) (?:the )?(?:files|dir|directory|folder|workspace|repo)|"
+    r"(?:list|explore|browse|show|inspect|summarize|overview of) (?:the )?(?:project )?(?:files|dir|directory|folder|workspace|repo|repository|project)|"
     r"search (?:code|files|repo|project|workspace)|"
     r"find (?:in )?(?:code|files|repo|symbol|function|class)|"
-    r"read (?:the )?file|open (?:the )?file|inspect (?:the )?(?:repo|workspace|project|file)|"
-    r"edit (?:the )?file|modify (?:the )?file|update (?:the )?file|write (?:to )?(?:the )?file|"
+    r"(?:read|open|edit|modify|update|write(?: to)?|create|save(?: to)?) (?:a |an |the )?(?:file|[\w.-]+\.(?:txt|md|json|csv|toml|yaml|yml|py|ts|tsx|js|rs|html))|"
+    r"project (?:directory|folder|structure|files)|"
     r"refactor (?:the )?(?:repo|codebase|project|module|file)|"
     r"fix (?:the )?bug in|grep|workspace"
     r")\b",
