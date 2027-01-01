@@ -49,6 +49,8 @@ env/
 *.db-wal
 *.db-shm
 *.db-journal
+*.db.bak
+*.db.bak.*
 ai/embeddings/models/*
 !ai/embeddings/models/.gitkeep
 python-runtime/*
