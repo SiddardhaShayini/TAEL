@@ -760,6 +760,20 @@ def main() -> int:
                     run_id = str(req.get("run_id") or "").strip()
                     status = agent.get_run_status(run_id)
                     _emit({"type": "ok", "id": req_id, "agent": status})
+                elif cmd == "agent_list_runs":
+                    limit = int(req.get("limit") or 50)
+                    _emit({"type": "ok", "id": req_id, "runs": agent.list_persisted_runs(limit=limit)})
+                elif cmd == "agent_get_run":
+                    run_id = str(req.get("run_id") or "").strip()
+                    row = agent.get_persisted_run(run_id)
+                    if row is None:
+                        _emit_error(req_id, "TAEL_ERR_NOT_FOUND", f"Unknown agent run_id: {run_id}")
+                    else:
+                        _emit({"type": "ok", "id": req_id, "run": row})
+                elif cmd == "agent_delete_run":
+                    run_id = str(req.get("run_id") or "").strip()
+                    deleted = agent.delete_persisted_run(run_id)
+                    _emit({"type": "ok", "id": req_id, "deleted": deleted})
                 elif cmd == "agent_list_tools":
                     _emit({"type": "ok", "id": req_id, "tools": agent.list_tools()})
                 elif cmd == "shutdown":

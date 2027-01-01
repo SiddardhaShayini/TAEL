@@ -319,6 +319,20 @@ export const taelIpc = {
     });
     return res.result;
   },
+  agentListRuns: async (limit = 50): Promise<Array<Record<string, unknown>>> => {
+    const res = await safeInvoke<{ runs: Array<Record<string, unknown>> }>("agent_list_runs", {
+      limit,
+    });
+    return res.runs ?? [];
+  },
+  agentGetRun: async (runId: string): Promise<Record<string, unknown> | null> => {
+    const res = await safeInvoke<{ run?: Record<string, unknown> }>("agent_get_run", { runId });
+    return res.run ?? null;
+  },
+  agentDeleteRun: async (runId: string): Promise<boolean> => {
+    const res = await safeInvoke<{ deleted: boolean }>("agent_delete_run", { runId });
+    return Boolean(res.deleted);
+  },
   agentPermissionRespond: async (
     runId: string,
     decision: AgentPermissionChoice

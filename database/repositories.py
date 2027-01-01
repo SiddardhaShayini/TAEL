@@ -754,6 +754,154 @@ class AuditLogRepository:
         return _rows_to_dicts(rows)
 
 
+class AgentRunsRepository:
+    """SQLite persistence for TAEL Agent runs, per-step checkpoints, and artifacts (v6.2)."""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        self.conn = conn
+
+    def upsert_run(
+        self,
+        run_id: str,
+        *,
+        goal: str,
+        state: str,
+        plan_json: str,
+        session_id: Optional[str] = None,
+        workspace: Optional[str] = None,
+        summary: str = "",
+        error: Optional[str] = None,
+    ) -> dict[str, Any]:
+        now = _utc_now()
+        self.conn.execute(
+            """
+            INSERT INTO agent_runs (
+                id, session_id, goal, workspace, state, plan_json, summary, error, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                session_id = excluded.session_id,
+                goal = excluded.goal,
+                workspace = excluded.workspace,
+                state = excluded.state,
+                plan_json = excluded.plan_json,
+                summary = excluded.summary,
+                error = excluded.error,
+                updated_at = excluded.updated_at
+            """,
+            (run_id, session_id, goal, workspace, state, plan_json, summary, error, now, now),
+        )
+        self.conn.commit()
+        row = self.conn.execute("SELECT * FROM agent_runs WHERE id = ?", (run_id,)).fetchone()
+        return dict(row)  # type: ignore[arg-type]
+
+    def upsert_step(
+        self,
+        run_id: str,
+        step_index: int,
+        *,
+        action: str,
+        status: str,
+        description: str = "",
+        tool_name: Optional[str] = None,
+        args_json: str = "{}",
+        result_summary: Optional[str] = None,
+        started_at: Optional[str] = None,
+        finished_at: Optional[str] = None,
+    ) -> dict[str, Any]:
+        sid = _new_id()
+        now = _utc_now()
+        if status == "running" and started_at is None:
+            started_at = now
+        if status in ("completed", "failed", "skipped") and finished_at is None:
+            finished_at = now
+        self.conn.execute(
+            """
+            INSERT INTO agent_run_steps (
+                id, run_id, step_index, action, tool_name, description,
+                status, args_json, result_summary, started_at, finished_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(run_id, step_index) DO UPDATE SET
+                action = excluded.action,
+                tool_name = excluded.tool_name,
+                description = excluded.description,
+                status = excluded.status,
+                args_json = excluded.args_json,
+                result_summary = COALESCE(excluded.result_summary, agent_run_steps.result_summary),
+                started_at = COALESCE(agent_run_steps.started_at, excluded.started_at),
+                finished_at = COALESCE(excluded.finished_at, agent_run_steps.finished_at)
+            """,
+            (
+                sid,
+                run_id,
+                int(step_index),
+                action,
+                tool_name,
+                description,
+                status,
+                args_json,
+                result_summary,
+                started_at,
+                finished_at,
+            ),
+        )
+        self.conn.commit()
+        row = self.conn.execute(
+            "SELECT * FROM agent_run_steps WHERE run_id = ? AND step_index = ?",
+            (run_id, int(step_index)),
+        ).fetchone()
+        return dict(row)  # type: ignore[arg-type]
+
+    def add_artifact(
+        self,
+        run_id: str,
+        *,
+        kind: str,
+        title: str,
+        content_or_path: str,
+    ) -> dict[str, Any]:
+        aid = _new_id()
+        now = _utc_now()
+        self.conn.execute(
+            """
+            INSERT INTO agent_artifacts (id, run_id, kind, title, content_or_path, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (aid, run_id, kind, title, content_or_path, now),
+        )
+        self.conn.commit()
+        row = self.conn.execute("SELECT * FROM agent_artifacts WHERE id = ?", (aid,)).fetchone()
+        return dict(row)  # type: ignore[arg-type]
+
+    def list_runs(self, limit: int = 50) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            "SELECT * FROM agent_runs ORDER BY updated_at DESC, rowid DESC LIMIT ?",
+            (max(1, min(500, int(limit))),),
+        ).fetchall()
+        return _rows_to_dicts(rows)
+
+    def get_run(self, run_id: str) -> Optional[dict[str, Any]]:
+        row = self.conn.execute("SELECT * FROM agent_runs WHERE id = ?", (run_id,)).fetchone()
+        if not row:
+            return None
+        run_dict = dict(row)
+        steps = self.conn.execute(
+            "SELECT * FROM agent_run_steps WHERE run_id = ? ORDER BY step_index ASC",
+            (run_id,),
+        ).fetchall()
+        artifacts = self.conn.execute(
+            "SELECT * FROM agent_artifacts WHERE run_id = ? ORDER BY created_at ASC, rowid ASC",
+            (run_id,),
+        ).fetchall()
+        run_dict["steps"] = _rows_to_dicts(steps)
+        run_dict["artifacts"] = _rows_to_dicts(artifacts)
+        return run_dict
+
+    def delete_run(self, run_id: str) -> bool:
+        cur = self.conn.execute("DELETE FROM agent_runs WHERE id = ?", (run_id,))
+        self.conn.commit()
+        return cur.rowcount > 0
+
+
 class ModelsRepository:
     def __init__(self, conn: sqlite3.Connection) -> None:
         self.conn = conn

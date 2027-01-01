@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import json
 from pathlib import Path
+import re
 from typing import Any, Callable, Dict, List, Literal, Optional
 import uuid
 
@@ -27,7 +29,7 @@ from tael_agent.audit import (
     AUDIT_TOOL_STARTED,
     record_agent_event,
 )
-from tael_agent.planner import AgentPlan, AgentPlanner, MAX_PLAN_STEPS
+from tael_agent.planner import AgentPlan, AgentPlanner, MAX_PLAN_STEPS, PlanStep
 from tael_agent.state import (
     AgentExecutionContext,
     AgentState,
@@ -38,6 +40,20 @@ from tael_agent.tools import register_builtin_v61_tools
 from tael_agent.workspace import WorkspaceSession
 
 InteractivePermissionChoice = Literal["allow_once", "allow_session", "deny"]
+
+_REDACT_RE = re.compile(
+    r"(?i)(api[_-]?key|secret|password|token|authorization|bearer)\s*([=:])\s*([^\s,;'\"]+)"
+)
+
+
+def _redact_and_truncate(text: Optional[str], max_bytes: int = 4096) -> Optional[str]:
+    if text is None:
+        return None
+    cleaned = _REDACT_RE.sub(r"\1\2[REDACTED]", str(text))
+    raw = cleaned.encode("utf-8", errors="replace")
+    if len(raw) > max_bytes:
+        return raw[:max_bytes].decode("utf-8", errors="ignore") + "…[truncated]"
+    return cleaned
 
 
 @dataclass
@@ -209,6 +225,7 @@ class TaelAgent:
             workspace_session=ws_session,
         )
         self._runs[ctx.run_id] = run
+        self._persist_run(run)
         return self.get_run_status(ctx.run_id)
 
     def regenerate_plan(
@@ -241,6 +258,7 @@ class TaelAgent:
         )
         ctx.state_machine.transition_to(AgentState.WAITING_APPROVAL, "Regenerated plan ready")
         self._emit_state(ctx)
+        self._persist_run(run)
         return self.get_run_status(run_id)
 
     def approve_plan(
@@ -265,9 +283,11 @@ class TaelAgent:
                 detail=f"steps={len(run.plan.steps)}",
             )
             self._emit_state(ctx)
+            self._persist_run(run)
         elif ctx.state_machine.state == AgentState.PAUSED:
             ctx.state_machine.transition_to(AgentState.RUNNING, "Resumed execution")
             self._emit_state(ctx)
+            self._persist_run(run)
         else:
             raise InvalidStateTransitionError(ctx.state_machine.state, AgentState.RUNNING)
 
@@ -308,6 +328,7 @@ class TaelAgent:
             ctx.error = f"Permission denied by user for '{tool_name}'."
             ctx.state_machine.transition_to(AgentState.FAILED, ctx.error)
             self._emit_state(ctx)
+            self._persist_run(run)
             return AgentRunResult(
                 plan=run.plan,
                 memories_used=run.memories_used,
@@ -334,6 +355,7 @@ class TaelAgent:
         )
         ctx.state_machine.transition_to(AgentState.RUNNING, f"Permission granted ({decision})")
         self._emit_state(ctx)
+        self._persist_run(run)
         return self._execute_sequential(run, prompt_callback=prompt_callback)
 
     def pause_run(self, run_id: str) -> Dict[str, Any]:
@@ -341,6 +363,7 @@ class TaelAgent:
         ctx = run.context
         ctx.state_machine.transition_to(AgentState.PAUSED, "Paused by user or policy")
         self._emit_state(ctx)
+        self._persist_run(run)
         return self.get_run_status(run_id)
 
     def resume_run(
@@ -370,7 +393,134 @@ class TaelAgent:
                 scope=run.session_id or ctx.run_id,
             )
             self._emit_state(ctx)
+            self._persist_run(run)
         return self.get_run_status(run_id)
+
+    def list_persisted_runs(self, limit: int = 50) -> List[Dict[str, Any]]:
+        if not hasattr(self.db, "agent_runs"):
+            return []
+        return self.db.agent_runs.list_runs(limit=limit)
+
+    def get_persisted_run(self, run_id: str) -> Optional[Dict[str, Any]]:
+        if not hasattr(self.db, "agent_runs"):
+            return None
+        return self.db.agent_runs.get_run(run_id)
+
+    def delete_persisted_run(self, run_id: str) -> bool:
+        self._runs.pop(run_id, None)
+        if not hasattr(self.db, "agent_runs"):
+            return False
+        return bool(self.db.agent_runs.delete_run(run_id))
+
+    def _persist_run(self, run: _ActiveRun) -> None:
+        if not hasattr(self.db, "agent_runs"):
+            return
+        ctx = run.context
+        self.db.agent_runs.upsert_run(
+            ctx.run_id,
+            session_id=run.session_id,
+            goal=ctx.goal,
+            workspace=ctx.workspace,
+            state=ctx.state.value,
+            plan_json=run.plan.to_json(),
+            summary=_redact_and_truncate(ctx.summary, 4096) or "",
+            error=_redact_and_truncate(ctx.error, 2048),
+        )
+        for step in run.plan.steps:
+            self._persist_step(ctx.run_id, step)
+
+    def _persist_step(
+        self,
+        run_id: str,
+        step: PlanStep,
+        result_summary: Optional[str] = None,
+    ) -> None:
+        if not hasattr(self.db, "agent_runs"):
+            return
+        safe_args = _redact_and_truncate(json.dumps(step.args, ensure_ascii=False), 4096) or "{}"
+        safe_result = _redact_and_truncate(result_summary, 4096)
+        self.db.agent_runs.upsert_step(
+            run_id,
+            step.step_index,
+            action=step.action,
+            tool_name=step.tool_name,
+            description=step.description,
+            status=step.status,
+            args_json=safe_args,
+            result_summary=safe_result,
+        )
+
+    def _hydrate_run(self, run_id: str) -> Optional[_ActiveRun]:
+        if not hasattr(self.db, "agent_runs"):
+            return None
+        row = self.db.agent_runs.get_run(run_id)
+        if row is None:
+            return None
+        try:
+            plan_data = json.loads(row.get("plan_json") or "{}")
+            analysis = self.engine.analyzer.analyze(str(row["goal"]))
+            steps: List[PlanStep] = []
+            for s in row.get("steps", []):
+                try:
+                    parsed_args = json.loads(s.get("args_json") or "{}")
+                    if not isinstance(parsed_args, dict):
+                        parsed_args = {}
+                except json.JSONDecodeError:
+                    parsed_args = {}
+                steps.append(
+                    PlanStep(
+                        step_index=int(s["step_index"]),
+                        action=str(s["action"]),
+                        description=str(s.get("description") or ""),
+                        tool_name=s.get("tool_name"),
+                        status=s.get("status") or "pending",  # type: ignore[arg-type]
+                        args=parsed_args,
+                    )
+                )
+            if not steps and isinstance(plan_data.get("steps"), list):
+                for item in plan_data["steps"]:
+                    if isinstance(item, dict):
+                        steps.append(
+                            PlanStep(
+                                step_index=int(item.get("step_index") or item.get("id") or (len(steps) + 1)),
+                                action=str(item.get("action") or "synthesize_response"),
+                                description=str(item.get("description") or item.get("reason") or ""),
+                                tool_name=item.get("tool_name"),
+                                status=item.get("status") or "pending",  # type: ignore[arg-type]
+                                args=dict(item.get("args") or {}),
+                            )
+                        )
+            plan = AgentPlan(
+                goal=str(row["goal"]),
+                analysis=analysis,
+                steps=steps,
+                source=str(plan_data.get("source") or "persisted"),
+            )
+            ws_str = row.get("workspace")
+            ws_session: Optional[WorkspaceSession] = None
+            if ws_str and Path(str(ws_str)).is_dir():
+                ws_session = WorkspaceSession.from_path(str(ws_str))
+            ctx = AgentExecutionContext(
+                run_id=str(row["id"]),
+                goal=str(row["goal"]),
+                workspace=str(ws_str) if ws_str else None,
+            )
+            ctx.completed_steps = [s.step_index for s in steps if s.status == "completed"]
+            ctx.summary = str(row.get("summary") or "")
+            ctx.error = row.get("error")
+            persisted_state = AgentState(str(row["state"]))
+            ctx.state_machine._state = persisted_state  # noqa: SLF001
+            run = _ActiveRun(
+                context=ctx,
+                plan=plan,
+                use_rag=False,
+                session_id=row.get("session_id"),
+                workspace_session=ws_session,
+            )
+            self._runs[ctx.run_id] = run
+            return run
+        except Exception:
+            return None
 
     def get_run_status(self, run_id: str) -> Dict[str, Any]:
         run = self._require_run(run_id)
@@ -396,6 +546,8 @@ class TaelAgent:
 
     def _require_run(self, run_id: str) -> _ActiveRun:
         run = self._runs.get(run_id)
+        if run is None:
+            run = self._hydrate_run(run_id)
         if run is None:
             raise KeyError(f"Unknown agent run_id: {run_id}")
         return run
@@ -494,6 +646,7 @@ class TaelAgent:
                 ctx.error = "Paused due to Emergency RAM pressure."
                 ctx.state_machine.transition_to(AgentState.PAUSED, ctx.error)
                 self._emit_state(ctx)
+                self._persist_run(run)
                 return AgentRunResult(
                     plan=run.plan,
                     memories_used=run.memories_used,
@@ -517,6 +670,7 @@ class TaelAgent:
                 )
                 ctx.state_machine.transition_to(AgentState.FAILED, pre_issue)
                 self._emit_state(ctx)
+                self._persist_run(run)
                 return AgentRunResult(
                     plan=run.plan,
                     memories_used=run.memories_used,
@@ -564,6 +718,7 @@ class TaelAgent:
                     )
                     self._emit_permission_request(req_payload)
                     self._emit_state(ctx)
+                    self._persist_run(run)
                     return AgentRunResult(
                         plan=run.plan,
                         memories_used=run.memories_used,
@@ -574,6 +729,7 @@ class TaelAgent:
                     )
 
                 step.status = "running"
+                self._persist_step(ctx.run_id, step)
                 self._emit_step({"run_id": ctx.run_id, "step": step.to_dict()})
                 record_agent_event(
                     self.db,
@@ -625,6 +781,7 @@ class TaelAgent:
                     )
                     ctx.state_machine.transition_to(AgentState.FAILED, res.error)
                     self._emit_state(ctx)
+                    self._persist_run(run)
                     return AgentRunResult(
                         plan=run.plan,
                         memories_used=run.memories_used,
@@ -648,6 +805,7 @@ class TaelAgent:
                     )
                     ctx.state_machine.transition_to(AgentState.FAILED, res.error)
                     self._emit_state(ctx)
+                    self._persist_run(run)
                     return AgentRunResult(
                         plan=run.plan,
                         memories_used=run.memories_used,
@@ -668,10 +826,12 @@ class TaelAgent:
                 )
             else:
                 step.status = "running"
+                self._persist_step(ctx.run_id, step)
                 self._emit_step({"run_id": ctx.run_id, "step": step.to_dict()})
 
             step.status = "completed"
             ctx.completed_steps.append(step.step_index)
+            self._persist_step(ctx.run_id, step)
             self._emit_step({"run_id": ctx.run_id, "step": step.to_dict()})
 
         if ctx.state_machine.state == AgentState.RUNNING:
@@ -697,6 +857,7 @@ class TaelAgent:
             )
             ctx.state_machine.transition_to(AgentState.COMPLETED, "All steps completed")
             self._emit_state(ctx)
+            self._persist_run(run)
 
         return AgentRunResult(
             plan=run.plan,

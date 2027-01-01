@@ -12,6 +12,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (3, include_str!("../../../database/migrations/003_fts5_and_citations.sql")),
     (4, include_str!("../../../database/migrations/004_audit_log.sql")),
     (5, include_str!("../../../database/migrations/005_update_history.sql")),
+    (6, include_str!("../../../database/migrations/006_agent_runs.sql")),
 ];
 
 /// Managed Tauri state holding the single SQLite connection.
@@ -115,7 +116,7 @@ mod tests {
         let version: i64 = conn
             .query_row("PRAGMA user_version;", [], |r| r.get(0))
             .expect("query user_version");
-        assert_eq!(version, 5);
+        assert_eq!(version, 6);
 
         let count: i64 = conn
             .query_row(
@@ -123,13 +124,14 @@ mod tests {
                     'users','settings','chat_sessions','messages','memories',
                     'documents','document_chunks','embeddings','tools',
                     'permissions','models','prompt_history','statistics',
-                    'audit_log','update_history'
+                    'audit_log','update_history',
+                    'agent_runs','agent_run_steps','agent_artifacts'
                 );",
                 [],
                 |r| r.get(0),
             )
             .expect("count tables");
-        assert_eq!(count, 15);
+        assert_eq!(count, 18);
 
         let state = DatabaseState {
             conn: Mutex::new(Some(conn)),
