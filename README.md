@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/SiddardhaShayini/TAEL/releases/tag/v6.0.0"><img src="https://img.shields.io/badge/release-v6.0.0-2563eb?style=for-the-badge" alt="Release v6.0.0" /></a>
+  <a href="https://github.com/SiddardhaShayini/TAEL/releases/tag/v6.1.1"><img src="https://img.shields.io/badge/release-v6.1.1-2563eb?style=for-the-badge" alt="Release v6.1.1" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-16a34a?style=for-the-badge" alt="Apache 2.0 License" /></a>
   <img src="https://img.shields.io/badge/platform-Windows%2011%20x64-0078d4?style=for-the-badge&logo=windows" alt="Windows 11" />
   <img src="https://img.shields.io/badge/Tauri-v2-24c8db?style=for-the-badge&logo=tauri&logoColor=white" alt="Tauri v2" />
@@ -37,26 +37,28 @@ Modern AI tooling forces users to choose between cloud-only subscriptions that s
 
 ---
 
-## Current Capability
+## Current Capabilities (`v6.1.1` Baseline · `v6.2` In Development)
 
 ### Assistant
 
-TAEL currently provides a lightweight local AI assistant with:
+TAEL provides a lightweight local AI assistant with:
 
-- Local LLM inference
-- Conversation & user-controlled memory
-- Hybrid RAG & document understanding
+- Local LLM inference (`llama.cpp` GGUF, CPU-only)
+- Conversation & three-switch user-controlled memory
+- Hybrid RAG (FTS5 + `sqlite-vec` RRF) & document understanding
 - Human-verified prompt enhancement
 
-## Future
+### Agent (`v6.1`)
 
-### Agent (Coming Soon)
+TAEL Agent (`tael-agent` + `AgentView`) provides bounded, human-in-the-loop execution:
 
-TAEL Agent will introduce:
+- Structured sequential planning (2–8 steps) with explicit plan approval
+- Workspace isolation via `PathGuard` (root enforcement + TOCTOU revalidation)
+- Interactive `PermissionGate` (`allow_once`, `allow_session`, `deny`) & SQLite `audit_log`
+- Built-in tools: `read_file`, `write_file` (unified diff preview), `list_dir`, `search_code`, `explain_code`, `rag_research`
+- Emergency RAM pause & immediate cancellation
 
-- Planning & multi-step tool usage
-- Coding assistance
-- Research workflows & automation
+> **Next (`v6.2`):** Unified `CapabilityRouter`, SQLite-persisted resumable Agent runs, plain-language progress narration UX, and permissive PDF parsing (`pypdf` + `pypdfium2`).
 
 ---
 
@@ -144,8 +146,8 @@ No OpenAI/Anthropic/Gemini/HF Inference APIs, no LangChain/LangGraph/AutoGen/Cre
 
 See **[QUICKSTART.md](QUICKSTART.md)** for full step-by-step instructions.
 
-### Option A — Windows Installer (`v5.0.0`)
-Download `TAEL_6.0.0_x64-setup.exe` (or `.msi`) from the [Releases](https://github.com/SiddardhaShayini/TAEL/releases/tag/v6.0.0) page, install it, and load your `.gguf` model via **Models → Browse GGUF...**.
+### Option A — Windows Installer (`v6.1.1`)
+Download `TAEL_6.1.1_x64-setup.exe` (or `.msi`) from the [Releases](https://github.com/SiddardhaShayini/TAEL/releases/tag/v6.1.1) page, install it, and load your `.gguf` model via **Models → Browse GGUF...**.
 
 ### Option B — Run from Source
 ```powershell
