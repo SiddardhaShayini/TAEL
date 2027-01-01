@@ -48,6 +48,9 @@
     "agent_pause",
     "agent_resume",
     "agent_status",
+    "agent_list_runs",
+    "agent_get_run",
+    "agent_delete_run",
     "agent_list_tools",
     "shutdown"
   ],

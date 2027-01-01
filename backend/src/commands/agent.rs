@@ -126,6 +126,39 @@ pub async fn agent_status(
 }
 
 #[tauri::command]
+pub async fn agent_list_runs(
+    app: AppHandle,
+    runtime: State<'_, ModelRuntimeState>,
+    limit: Option<u32>,
+) -> Result<Value, String> {
+    run_agent_cmd(
+        app,
+        runtime,
+        "agent_list_runs",
+        json!({ "limit": limit.unwrap_or(50) }),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn agent_get_run(
+    app: AppHandle,
+    runtime: State<'_, ModelRuntimeState>,
+    run_id: String,
+) -> Result<Value, String> {
+    run_agent_cmd(app, runtime, "agent_get_run", json!({ "run_id": run_id })).await
+}
+
+#[tauri::command]
+pub async fn agent_delete_run(
+    app: AppHandle,
+    runtime: State<'_, ModelRuntimeState>,
+    run_id: String,
+) -> Result<Value, String> {
+    run_agent_cmd(app, runtime, "agent_delete_run", json!({ "run_id": run_id })).await
+}
+
+#[tauri::command]
 pub async fn agent_list_tools(
     app: AppHandle,
     runtime: State<'_, ModelRuntimeState>,

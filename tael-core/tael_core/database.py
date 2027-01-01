@@ -8,6 +8,7 @@ import sqlite3
 import tael_core  # noqa: F401
 
 from database import DatabaseManager, EMBEDDING_DIM, serialize_f32_vector
+from database.repositories import AgentRunsRepository
 
 
 def checkpoint_wal(db_path: Path | str) -> None:
@@ -23,6 +24,7 @@ def checkpoint_wal(db_path: Path | str) -> None:
 
 
 __all__ = [
+    "AgentRunsRepository",
     "DatabaseManager",
     "EMBEDDING_DIM",
     "checkpoint_wal",
