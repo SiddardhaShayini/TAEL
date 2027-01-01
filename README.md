@@ -37,28 +37,44 @@ Modern AI tooling forces users to choose between cloud-only subscriptions that s
 
 ---
 
-## Current Capabilities (`v6.1.1` Baseline · `v6.2` In Development)
+## Current Capabilities (`v6.2` Ready for Release)
 
 ### Assistant
 
 TAEL provides a lightweight local AI assistant with:
 
 - Local LLM inference (`llama.cpp` GGUF, CPU-only)
-- Conversation & three-switch user-controlled memory
-- Hybrid RAG (FTS5 + `sqlite-vec` RRF) & document understanding
+- Deterministic `CapabilityRouter` (skips RAG/memory overhead on simple queries; flags temporal queries offline)
+- Conversation & three-switch user-controlled memory (`remember_chats`, `remember_personal_info`, `remember_long_term`)
+- Hybrid RAG (FTS5 + `sqlite-vec` RRF) with **100% permissive** PDF parsing (`pypdf` + optional `pypdfium2`/Tesseract OCR)
 - Human-verified prompt enhancement
+- Calm plain-language progress narration (`Understanding your request…`, `Searching your documents…`, `Generating response…`) with ARIA live updates
 
-### Agent (`v6.1`)
+### Agent (`v6.2`)
 
 TAEL Agent (`tael-agent` + `AgentView`) provides bounded, human-in-the-loop execution:
 
 - Structured sequential planning (2–8 steps) with explicit plan approval
+- SQLite-persisted resumable runs (`006_agent_runs.sql`: `agent_runs`, `agent_run_steps`, `agent_artifacts`) with timestamped pre-migration backup (`tael.db.bak.v<ver>.<timestamp>`)
+- **Runs** history panel to inspect, resume, or delete saved runs across restarts
 - Workspace isolation via `PathGuard` (root enforcement + TOCTOU revalidation)
-- Interactive `PermissionGate` (`allow_once`, `allow_session`, `deny`) & SQLite `audit_log`
-- Built-in tools: `read_file`, `write_file` (unified diff preview), `list_dir`, `search_code`, `explain_code`, `rag_research`
+- Interactive `PermissionGate` (`allow_once`, `allow_session`, `deny`) & SQLite `audit_log` (with automatic reconciliation of built-in tool risk levels)
+- Built-in tools: `read_file`, `write_file` (unified diff preview & deterministic workspace summary generation), `list_dir`, `search_code`, `explain_code`, `rag_research`
+- Collapsible **Activity details** drawer keeping raw tool observations out of the default UI
 - Emergency RAM pause & immediate cancellation
 
-> **Next (`v6.2`):** Unified `CapabilityRouter`, SQLite-persisted resumable Agent runs, plain-language progress narration UX, and permissive PDF parsing (`pypdf` + `pypdfium2`).
+### Measured Memory Footprint (Windows 11 x64, CPU-only, 8 GB RAM)
+
+Measured live with `tauri dev` running locally (`Ministral-3-3B-Instruct-2512-Q4_K_M.gguf`):
+
+| State | Approx. RAM Usage | Notes |
+|---|---|---|
+| **Model unloaded (idle)** | **~340 MB** | UI + Rust host + Python worker idle |
+| **Model loaded (normal / idle)** | **~2270 MB** | Ready for instant local inference |
+| **Model loaded (running / generating)** | **~2400 MB** | Active generation / RAG (+~130 MB delta) |
+| **After closing window** | **0 MB / 0 processes** | Windows Job Object kills worker + checkpoints WAL |
+
+> **Planned Next Versions:** Opt-in privacy-conscious **Internet Search** (`ISearchProvider`) and **ContextBudgetManager** arrive in **v6.3**; multi-workspace isolation and a more conversational, Codex-style **Agent loop** (GBNF-constrained tool calling) are planned for **v6.4+**.
 
 ---
 
@@ -156,6 +172,11 @@ cd frontend; npm install; cd ..
 $env:CARGO_BUILD_JOBS = "2"
 .\frontend\node_modules\.bin\tauri.cmd dev --config .\backend\tauri.conf.json
 ```
+
+> **Note on bundled `python-runtime/`:** If a local embeddable `python-runtime\python.exe` exists in the repo, TAEL uses it ahead of system Python. After dependency updates (such as the `v6.2` swap from `pymupdf` to `pypdf` + `pypdfium2`), sync it with:
+> ```powershell
+> python -m pip install --target .\python-runtime\Lib\site-packages --upgrade -r requirements.txt
+> ```
 
 ### Build Windows Installers
 ```powershell

@@ -19,6 +19,17 @@
 - **Offline Default:** `app.offline_only = true` and `security.allow_network_tools = false` remain factory defaults. `CapabilityRouter` emits temporal `needs_web_search` signals only; live opt-in web search is scheduled for **v6.3**.
 - **Updates:** `Settings -> About -> Check for Updates` performs an HTTPS-only manifest & SHA-256 check when `offline_only` is disabled; Ed25519 self-updating installer orchestration is scheduled for **v6.5**.
 
+## Live Target-Laptop RAM Benchmarks (Measured in `tauri dev`)
+- **Model unloaded (idle):** `~340 MB`
+- **Model loaded (normal / idle):** `~2270 MB`
+- **Model loaded (running / generating):** `~2400 MB`
+- **Live Feature Checks Passed:**
+  - PNG image upload + OCR ingestion: **PASS**
+  - DOCX Word file upload & ingestion: **PASS**
+  - PDF support after syncing `python-runtime/Lib/site-packages` with `pypdf 6.21.4` + `pypdfium2 5.16.1` (and removing legacy `pymupdf`/`fitz`): **PASS** (runtime imports verified)
+  - Legacy `document_ingest` `medium` → `low` risk reconciliation: **PASS**
+  - Agent `summarize the project directory and also create summary.txt file` on `D:\Z_Temp`: **PASS** (`list_dir` 0 ms + `write_file` 5 ms with unified diff preview creating `summary.txt` containing real 4-file listing + collapsible **Activity details**)
+
 ## Manual Target-Laptop Soak Test (Release Gate before Tagging `v6.2.0`)
 1. Disable Wi-Fi / network adapter to verify 100% offline operation.
 2. On a clean Windows 11 VM (no system Python), install the generated NSIS (`.exe`) or MSI (`.msi`) installer from `backend/target/release/bundle/`.
