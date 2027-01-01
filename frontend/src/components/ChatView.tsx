@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { BookmarkPlus, Check, Download, FileSearch, Paperclip, RotateCcw, Send, Sparkles, Square, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { MarkdownMessage } from "@/components/MarkdownMessage";
+import { isTauriRuntime, taelIpc } from "@/lib/ipc";
 import type { ChatMessage, MemoryItem, ModelHealth, PromptDraft } from "@/types/tael";
 
 interface ChatViewProps {
@@ -48,7 +49,35 @@ export function ChatView({
   const [input, setInput] = useState("");
   const [editedDraft, setEditedDraft] = useState("");
   const [uploading, setUploading] = useState(false);
+  const [progressLabel, setProgressLabel] = useState<string | null>(null);
+  const [offlineHint, setOfflineHint] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let unlisten: (() => void) | undefined;
+    void taelIpc
+      .onProgress((ev) => {
+        if (ev.scope !== "chat") return;
+        if (ev.phase === "offline_notice") {
+          setOfflineHint(ev.label);
+          return;
+        }
+        setProgressLabel(ev.label);
+      })
+      .then((fn) => {
+        unlisten = fn;
+      });
+    return () => {
+      unlisten?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isGenerating) {
+      setProgressLabel(null);
+    }
+  }, [isGenerating]);
 
   useEffect(() => {
     if (pendingDraft) {
@@ -65,6 +94,8 @@ export function ChatView({
     const trimmed = input.trim();
     if (!trimmed || isGenerating || pendingDraft) return;
     setInput("");
+    setOfflineHint(null);
+    setProgressLabel("Understanding your request…");
     onSubmitRawPrompt(trimmed);
   };
 
@@ -136,6 +167,21 @@ export function ChatView({
             {streamingText && (
               <div className="rounded-lg border border-border bg-background px-4 py-3">
                 <MarkdownMessage content={streamingText} />
+              </div>
+            )}
+            {isGenerating && progressLabel && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="flex items-center gap-2 px-1 text-xs text-muted-foreground"
+              >
+                <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-primary/70" />
+                <span>{progressLabel}</span>
+              </div>
+            )}
+            {offlineHint && (
+              <div className="px-1 text-[11px] text-muted-foreground/90">
+                {offlineHint}
               </div>
             )}
             <div ref={bottomRef} />

@@ -18,6 +18,7 @@ import type {
   ModelHealth,
   ModelInspectResult,
   ModelStatistics,
+  ProgressEvent,
   PromptDraft,
   RagHit,
   ToolManifest,
@@ -387,6 +388,8 @@ export const taelIpc = {
     ),
   onError: (cb: (payload: { error: string; session_id?: string | null }) => void): Promise<UnlistenFn> =>
     listen<{ error: string; session_id?: string | null }>("llm://error", (e) => cb(e.payload)),
+  onProgress: (cb: (payload: ProgressEvent) => void): Promise<UnlistenFn> =>
+    listen<ProgressEvent>("tael://progress", (e) => cb(e.payload)),
   onHardware: (cb: (snapshot: HardwareSnapshot) => void): Promise<UnlistenFn> =>
     listen<{ snapshot: HardwareSnapshot }>("hardware://telemetry", (e) => cb(e.payload.snapshot)),
   onWorkerCrashed: (cb: () => void): Promise<UnlistenFn> =>

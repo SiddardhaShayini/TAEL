@@ -63,6 +63,7 @@
     "hardware_warning",
     "agent_state",
     "agent_step",
-    "agent_permission_request"
+    "agent_permission_request",
+    "progress_event"
   ]
 }

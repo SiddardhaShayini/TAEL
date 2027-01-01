@@ -25,6 +25,7 @@ from ai.logging_config import setup_logging
 from ai.memory import MemoryManager
 from ai.models.gguf_inspector import inspect_gguf
 from ai.models.verifier import verify_file_sha256
+from ai.progress import make_progress_event
 from ai.providers.base import GenerationConfig
 from ai.providers.llama_cpp_provider import LlamaCppProvider
 from ai.rag import RagPipeline
@@ -169,12 +170,28 @@ def main() -> int:
     perm_gate = PermissionGate(db)
     engine = AIEngine(cfg, hardware_monitor=hw_monitor)
     _tael_agent_mod = importlib.import_module("tael_agent")
+    def _emit_agent_step(payload: Dict[str, Any]) -> None:
+        _emit({"type": "agent_step", **payload})
+        step = payload.get("step") if isinstance(payload.get("step"), dict) else {}
+        phase = str(step.get("tool_name") or step.get("action") or "analyze_goal")
+        status_raw = str(step.get("status") or "running")
+        p_state = "done" if status_raw == "completed" else ("error" if status_raw == "failed" else "running")
+        _emit(
+            make_progress_event(
+                "agent",
+                phase,
+                state=p_state,  # type: ignore[arg-type]
+                detail=str(step.get("description") or phase),
+                run_id=str(payload.get("run_id") or "") or None,
+            )
+        )
+
     agent = _tael_agent_mod.TaelAgent(
         db,
         cfg,
         hardware_monitor=hw_monitor,
         on_state_change=lambda ctx: _emit({"type": "agent_state", "context": ctx.to_dict()}),
-        on_step_event=lambda payload: _emit({"type": "agent_step", **payload}),
+        on_step_event=_emit_agent_step,
         on_permission_request=lambda payload: _emit({"type": "agent_permission_request", **payload}),
     )
     agent.tools.register_manifest(
@@ -578,6 +595,8 @@ def main() -> int:
                     params_dict = req.get("params") or {}
                     try:
                         if params_dict.get("use_context_builder"):
+                            sess_id = params_dict.get("session_id")
+                            _emit(make_progress_event("chat", "analyze_prompt", state="running", session_id=str(sess_id) if sess_id else None))
                             manual_overrides: Dict[str, Any] = {}
                             if params_dict.get("adaptive_enabled") is False:
                                 for key in ("temperature", "top_p", "max_tokens"):
@@ -593,10 +612,16 @@ def main() -> int:
                                 rag_pipeline=rag_pipeline,
                                 use_rag=bool(params_dict.get("use_rag", False)),
                                 rag_document_id=params_dict.get("rag_document_id"),
-                                session_id=params_dict.get("session_id"),
+                                session_id=sess_id,
                                 adaptive_enabled=params_dict.get("adaptive_enabled"),
                                 manual_overrides=manual_overrides or None,
                             )
+                            if prepared.routing is not None:
+                                if prepared.routing.needs_rag:
+                                    _emit(make_progress_event("chat", "rag_search", state="done", session_id=str(sess_id) if sess_id else None))
+                                if prepared.routing.needs_web_search and prepared.routing.offline_only:
+                                    _emit(make_progress_event("chat", "offline_notice", state="running", session_id=str(sess_id) if sess_id else None))
+                            _emit(make_progress_event("chat", "generate_response", state="running", session_id=str(sess_id) if sess_id else None))
                             final_prompt = prepared.context.rendered_prompt
                             params = prepared.parameters.config
                             if not params.stop_sequences:

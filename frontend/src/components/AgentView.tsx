@@ -10,6 +10,7 @@ import {
   ShieldAlert,
   Sparkles,
   Square,
+  Trash2,
   Wrench,
   XCircle,
 } from "lucide-react";
@@ -22,6 +23,7 @@ import type {
   AgentPermissionRequest,
   AgentRunStatus,
   AgentState,
+  PersistedAgentRun,
   ToolManifest,
 } from "@/types/tael";
 
@@ -47,6 +49,9 @@ export function AgentView() {
   const [summary, setSummary] = useState<string>("");
   const [tools, setTools] = useState<ToolManifest[]>([]);
   const [showTools, setShowTools] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+  const [runHistory, setRunHistory] = useState<PersistedAgentRun[]>([]);
+  const [progressLabel, setProgressLabel] = useState<string | null>(null);
   const [auditOpen, setAuditOpen] = useState(false);
   const [permissionReq, setPermissionReq] = useState<AgentPermissionRequest | null>(null);
 
@@ -59,18 +64,41 @@ export function AgentView() {
     }
   }, []);
 
+  const loadRunHistory = useCallback(async () => {
+    if (!isTauriRuntime()) return;
+    try {
+      const rows = await taelIpc.agentListRuns(25);
+      setRunHistory(rows as unknown as PersistedAgentRun[]);
+    } catch {
+      // ignore if worker still initializing
+    }
+  }, []);
+
   useEffect(() => {
     void loadTools();
+    void loadRunHistory();
     if (!isTauriRuntime()) return;
     let unlistenPerm: (() => void) | undefined;
     let unlistenStep: (() => void) | undefined;
+    let unlistenProgress: (() => void) | undefined;
 
     void taelIpc
       .onAgentPermissionRequest((req) => {
         setPermissionReq(req);
+        setProgressLabel("Waiting for your approval…");
       })
       .then((fn) => {
         unlistenPerm = fn;
+      });
+
+    void taelIpc
+      .onProgress((ev) => {
+        if (ev.scope === "agent") {
+          setProgressLabel(ev.label);
+        }
+      })
+      .then((fn) => {
+        unlistenProgress = fn;
       });
 
     void taelIpc
@@ -95,8 +123,9 @@ export function AgentView() {
     return () => {
       unlistenPerm?.();
       unlistenStep?.();
+      unlistenProgress?.();
     };
-  }, [loadTools]);
+  }, [loadTools, loadRunHistory]);
 
   const handlePickWorkspace = async () => {
     setError(null);
@@ -215,7 +244,7 @@ export function AgentView() {
             <div className="flex items-center gap-2">
               <h2 className="text-sm font-semibold">TAEL Agent</h2>
               <span className="rounded-full border border-border bg-secondary px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
-                v6.1 Sequential
+                v6.2 Sequential
               </span>
               {run && (
                 <span
@@ -236,6 +265,18 @@ export function AgentView() {
         <div className="flex items-center gap-2">
           <button
             type="button"
+            onClick={() => {
+              const next = !showHistory;
+              setShowHistory(next);
+              if (next) void loadRunHistory();
+            }}
+            className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1.5 text-xs hover:bg-secondary"
+          >
+            <History className="h-3.5 w-3.5" />
+            Runs ({runHistory.length})
+          </button>
+          <button
+            type="button"
             onClick={() => setShowTools((prev) => !prev)}
             className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1.5 text-xs hover:bg-secondary"
           >
@@ -247,7 +288,7 @@ export function AgentView() {
             onClick={() => setAuditOpen(true)}
             className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1.5 text-xs hover:bg-secondary"
           >
-            <History className="h-3.5 w-3.5" />
+            <ShieldAlert className="h-3.5 w-3.5" />
             Audit Log
           </button>
         </div>
@@ -307,6 +348,50 @@ export function AgentView() {
           </div>
         </div>
 
+        {showHistory && (
+          <div className="rounded-lg border border-border bg-background p-4">
+            <h3 className="mb-2 text-xs font-semibold">Saved Agent Runs</h3>
+            {runHistory.length === 0 ? (
+              <p className="text-[11px] text-muted-foreground">No saved runs yet.</p>
+            ) : (
+              <ul className="space-y-1.5">
+                {runHistory.map((item) => (
+                  <li
+                    key={item.id}
+                    className="flex items-center justify-between gap-2 rounded border border-border bg-secondary/15 px-3 py-2 text-xs"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void taelIpc.agentStatus(item.id).then((st) => {
+                          setRun(st);
+                          setSummary(item.summary ?? "");
+                        });
+                      }}
+                      className="min-w-0 flex-1 text-left"
+                    >
+                      <div className="truncate font-medium">{item.goal}</div>
+                      <div className="text-[10px] text-muted-foreground">
+                        {item.state} &bull; {item.updated_at}
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      title="Delete saved run"
+                      onClick={() => {
+                        void taelIpc.agentDeleteRun(item.id).then(() => loadRunHistory());
+                      }}
+                      className="rounded p-1 text-muted-foreground hover:bg-secondary hover:text-foreground"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
         {showTools && tools.length > 0 && (
           <div className="rounded-lg border border-border bg-background p-4">
             <h3 className="mb-2 text-xs font-semibold">Registered v6.1 Tools</h3>
@@ -326,6 +411,17 @@ export function AgentView() {
                 </div>
               ))}
             </div>
+          </div>
+        )}
+
+        {progressLabel && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex items-center gap-2 rounded-md border border-border bg-secondary/20 px-3 py-2 text-xs text-muted-foreground"
+          >
+            <Loader2 className={`h-3.5 w-3.5 ${busy ? "animate-spin" : ""}`} />
+            <span>{progressLabel}</span>
           </div>
         )}
 
@@ -423,17 +519,21 @@ export function AgentView() {
             )}
 
             {run.tool_results.length > 0 && (
-              <div className="space-y-2 pt-1">
-                <h4 className="text-xs font-semibold">Tool Observations</h4>
-                {run.tool_results.map((tr, i) => (
-                  <pre
-                    key={`${String(tr.tool_name)}-${i}`}
-                    className="max-h-48 overflow-auto rounded-md border border-border bg-secondary/30 p-2.5 font-mono text-[11px]"
-                  >
-                    {JSON.stringify(tr, null, 2)}
-                  </pre>
-                ))}
-              </div>
+              <details className="rounded-md border border-border bg-secondary/15 p-3">
+                <summary className="cursor-pointer text-xs font-medium text-muted-foreground hover:text-foreground">
+                  Activity details ({run.tool_results.length})
+                </summary>
+                <div className="mt-2 space-y-2">
+                  {run.tool_results.map((tr, i) => (
+                    <pre
+                      key={`${String(tr.tool_name)}-${i}`}
+                      className="max-h-48 overflow-auto rounded-md border border-border bg-secondary/30 p-2.5 font-mono text-[11px]"
+                    >
+                      {JSON.stringify(tr, null, 2)}
+                    </pre>
+                  ))}
+                </div>
+              </details>
             )}
           </div>
         )}

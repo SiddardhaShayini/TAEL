@@ -262,3 +262,26 @@ export interface AuditLogEntry {
   detail?: string | null;
   created_at: string;
 }
+
+export interface ProgressEvent {
+  scope: "chat" | "agent";
+  phase: string;
+  label: string;
+  state: "running" | "done" | "error";
+  timestamp: string;
+  run_id?: string | null;
+  session_id?: string | null;
+  detail?: string | null;
+}
+
+export interface PersistedAgentRun {
+  id: string;
+  session_id?: string | null;
+  goal: string;
+  workspace?: string | null;
+  state: AgentState;
+  summary?: string;
+  error?: string | null;
+  created_at: string;
+  updated_at: string;
+}
